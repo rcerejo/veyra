@@ -1,4 +1,4 @@
-import type { ActivityMetrics, Clarification, CombinedDatabase, CombineRequest, DatabaseInfo, Health, MetricDefinition, QueryResult, SchemaResponse, SnapshotProvenance, SourceSchema } from '../types/api'
+import type { ActivityMetrics, Clarification, CombinedDatabase, CombineRequest, DatabaseInfo, DatasetContext, Health, MetricDefinition, QueryResult, SchemaResponse, SnapshotProvenance, SourceSchema } from '../types/api'
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response
@@ -6,7 +6,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   catch { throw new Error('Cannot reach VEYRA. Keep the launcher terminal open, check your connection, then try again.') }
   if (!response.ok) {
     const body = await response.json().catch(() => ({ detail: response.statusText }))
-    const fallback = response.status >= 500 ? 'The server could not complete this request. Check the launcher terminal and try again.' : 'Invalid request. Check the selected sources and relationship fields, question length, or date inputs.'
+    const fallback = response.status >= 500 ? 'The server could not complete this request. Check the launcher terminal and try again.' : 'Invalid request. Check the selected sources and relationship fields, words or phrases, question length, or date inputs.'
     throw new Error(typeof body?.detail === 'string' && body.detail ? body.detail : fallback)
   }
   try { return await response.json() as T }
@@ -15,6 +15,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   health: () => request<Health>('/api/health'),
+  context: () => request<DatasetContext>('/api/context'),
+  saveContext: ({ database, fingerprint, version, terms }: DatasetContext) => request<DatasetContext>('/api/context', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ database, fingerprint, version, terms }),
+  }),
   schema: () => request<SchemaResponse>('/api/schema'),
   activityMetrics: (start?: string, end?: string) => {
     const params = new URLSearchParams()

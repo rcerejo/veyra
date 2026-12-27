@@ -2,16 +2,18 @@ import { useEffect, useMemo, useState } from 'react'
 import ReactECharts from 'echarts-for-react'
 import { ArrowUp, Check, Clock3, Code2, Copy, Database, Sparkles } from 'lucide-react'
 import { api } from '../services/api'
-import type { Clarification, QueryResult } from '../types/api'
+import type { Clarification, QueryResult, SchemaTable } from '../types/api'
 import { ResultTable } from '../components/ResultTable'
 import { GettingStarted } from '../components/GettingStarted'
+import { Readings, TeachWord } from '../components/Vocabulary'
 import { starterQuestions } from '../services/onboarding'
 
 export function AskVeyra({ onNavigate }: { onNavigate: (page: string) => void }) {
-  const [examples, setExamples] = useState<string[]>([])
+  const [tables, setTables] = useState<SchemaTable[]>([])
+  const examples = useMemo(() => starterQuestions(tables), [tables])
   useEffect(() => {
     let current = true
-    api.schema().then(schema => { if (current) setExamples(starterQuestions(schema.tables)) }).catch(() => { /* The schema explorer provides a retryable error view. */ })
+    api.schema().then(schema => { if (current) setTables(schema.tables) }).catch(() => { /* The schema explorer provides a retryable error view. */ })
     return () => { current = false }
   }, [])
   const [question, setQuestion] = useState('')
@@ -55,11 +57,12 @@ export function AskVeyra({ onNavigate }: { onNavigate: (page: string) => void })
     </section>
     {!result && !clarification && !error && <div className="mt-4 flex flex-wrap gap-2">{examples.map(example => <button className="rounded-full border border-white/10 px-3 py-1.5 text-xs text-slate-400 hover:border-accent/40 hover:text-slate-200" onClick={() => void submit(example)} key={example}>{example}</button>)}</div>}
     {error && <div role="alert" className="mt-6 rounded-xl border border-red-400/20 bg-red-400/[0.06] p-4 text-sm text-red-200">{error}</div>}
-    {clarification && <div role="status" className="mt-6 rounded-xl border border-amber-400/20 bg-amber-400/[0.05] p-5"><h2 className="font-medium text-amber-200">No query was run — more detail is needed</h2><p className="mt-2 text-sm text-slate-400">{clarification.message}</p><p className="mt-2 text-xs leading-5 text-slate-400">Edit your question above. Name the table and field, define the metric, and include the year for date filters. Suggestions below are alternative questions, not answers to your original request.</p><div className="mt-4 flex flex-wrap gap-2">{clarification.suggestions.map(item => <button className="rounded-lg bg-white/[0.05] px-3 py-2 text-xs text-slate-300 hover:bg-white/[0.09]" onClick={() => void submit(item)} key={item}>{item}</button>)}</div></div>}
+    {clarification && <div role="status" className="mt-6 rounded-xl border border-amber-400/20 bg-amber-400/[0.05] p-5"><h2 className="font-medium text-amber-200">No query was run — more detail is needed</h2><p className="mt-2 text-sm text-slate-400">{clarification.message}</p><p className="mt-2 text-xs leading-5 text-slate-400">Edit your question above, or explain a word below. Include the year for date filters.</p><Readings items={clarification.interpretations}/>{clarification.unknown_words.length > 0 && tables.length > 0 && <TeachWord key={clarification.question + clarification.unknown_words.join()} words={clarification.unknown_words} tables={tables} onSaved={() => void submit(clarification.question)}/>}{clarification.suggestions.length > 0 && <p className="mt-4 text-xs text-slate-400">Questions this database can answer (alternatives, not your original question):</p>}<div className="mt-2 flex flex-wrap gap-2">{clarification.suggestions.map(item => <button className="rounded-lg bg-white/[0.05] px-3 py-2 text-xs text-slate-300 hover:bg-white/[0.09]" onClick={() => void submit(item)} key={item}>{item}</button>)}</div></div>}
     {result && <section className="mt-7 space-y-4">
       <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400"><span className="inline-flex items-center gap-1.5 text-emerald-400"><Check size={14}/> Read-only SQL checks passed</span><span className="inline-flex items-center gap-1.5"><Database size={14}/>{result.metadata.row_count} rows</span><span className="inline-flex items-center gap-1.5"><Clock3 size={14}/>{result.metadata.duration_ms} ms</span><span className="rounded bg-white/[0.05] px-2 py-1">{result.metadata.source}</span>{result.metadata.correction_attempts > 0 && <span className="rounded bg-blue-400/10 px-2 py-1 text-blue-300">Corrected {result.metadata.correction_attempts}×</span>}{result.metadata.truncated && <span className="rounded bg-amber-400/10 px-2 py-1 text-amber-300">Partial results — row limit reached; CSV contains only displayed rows</span>}</div>
       <p className="text-xs leading-5 text-slate-400">Safety checks do not guarantee the business interpretation is correct. Review filters, joins and date boundaries before making decisions.</p>
       <div className="flex flex-wrap gap-2 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 text-xs"><span className="text-slate-600">Interpreted as</span><span className="rounded bg-accent/10 px-2 py-1 text-accent">{result.plan.intent}</span>{result.plan.relevant_tables.map(table => <span key={table} className="rounded bg-white/[0.05] px-2 py-1 font-mono text-slate-300">{table}</span>)}{Object.entries(result.plan.filters).map(([field, value]) => <span key={field} className="rounded bg-emerald-400/[0.08] px-2 py-1 font-mono text-emerald-300">{field} = {String(value)}</span>)}{result.plan.time_range && <span className="rounded bg-blue-400/[0.08] px-2 py-1 text-blue-300">{result.plan.time_range.replaceAll('_', ' ')}</span>}</div>
+      <Readings items={result.interpretations}/>
       {chart && <div className="rounded-2xl border border-white/10 bg-panel p-4"><ReactECharts option={chart} style={{height: 290}} /></div>}
       {result.plan.composition && <details className="rounded-xl border border-white/10 bg-panel p-4 text-xs text-slate-300"><summary className="cursor-pointer">Inspect structured query plan</summary><pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap">{JSON.stringify(result.plan.composition, null, 2)}</pre></details>}
       <div className="rounded-2xl border border-white/10 bg-panel p-5"><div className="mb-4 flex items-center justify-between"><div><h2 className="font-medium text-slate-100">Query results</h2><p className="mt-1 text-xs text-slate-500">{result.explanation}</p></div><button className="inline-flex items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-300 hover:bg-white/[0.04]" onClick={() => setSqlOpen(!sqlOpen)}><Code2 size={14}/> {sqlOpen ? 'Hide' : 'Inspect'} SQL</button></div>

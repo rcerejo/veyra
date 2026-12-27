@@ -67,13 +67,20 @@ export interface QueryResult {
   rows: Record<string, unknown>[]
   metadata: { source: 'deterministic' | 'semantic' | 'ollama'; duration_ms: number; row_count: number; truncated: boolean; model: string | null; correction_attempts: number }
   explanation: string
+  interpretations: Interpretation[]
 }
+
+export interface Interpretation { phrase: string; meaning: string; source: 'workspace' | 'built_in' }
+export interface ContextTerm { phrase: string; table: string; column: string | null; value: string | null }
+export interface DatasetContext { database: string; fingerprint: string; version: number; stale: boolean; terms: ContextTerm[] }
 
 export interface Clarification {
   status: 'clarification_required'
   question: string
   message: string
   suggestions: string[]
+  interpretations: Interpretation[]
+  unknown_words: string[]
 }
 
 export interface ActivityPoint { period: string; active_users: number }

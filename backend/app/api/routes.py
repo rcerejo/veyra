@@ -13,6 +13,8 @@ from app.database.registry import DatabaseRegistry, DatabaseRegistryError, MAX_D
 from app.metrics.activity import ACTIVITY_DEFINITIONS, ActivityMetricService, MetricSchemaError
 from app.query_engine.service import QueryService
 from app.query_engine.validator import UnsafeQueryError
+from app.query_engine.context import ContextConflict, ContextError, ContextStore
+from app.schemas.context import ContextUpdate, DatasetContext
 from app.schemas.query import ClarificationResponse, QueryRequest, QueryResponse
 from app.schemas.database import CombineDatabases, DatabaseInfo, DatabaseList, DatabaseSelection
 from app.database.combine import DatabaseCombiner
@@ -123,10 +125,36 @@ def schema(settings: Settings = Depends(get_settings)) -> dict:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
+@router.get("/context", response_model=DatasetContext)
+def read_context(settings: Settings = Depends(get_settings)) -> DatasetContext:
+    try:
+        adapter = _active_adapter(settings)
+        return ContextStore(settings.database_path).load(adapter.path, SchemaCatalog(adapter.discover_schema()))
+    except ContextError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@router.post("/context", response_model=DatasetContext)
+def save_context(update: ContextUpdate, settings: Settings = Depends(get_settings)) -> DatasetContext:
+    try:
+        adapter = _active_adapter(settings)
+        return ContextStore(settings.database_path).save(adapter, SchemaCatalog(adapter.discover_schema()), update)
+    except ContextConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ContextError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
 @router.post("/query", response_model=QueryResponse | ClarificationResponse)
 async def query(request: QueryRequest, settings: Settings = Depends(get_settings)) -> QueryResponse | ClarificationResponse:
     try:
         return await QueryService(settings).ask(request)
+    except ContextError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except FileNotFoundError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except UnsafeQueryError as exc:

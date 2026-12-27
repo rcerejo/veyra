@@ -9,6 +9,8 @@ class SchemaCatalog:
     def __init__(self, tables: tuple[TableInfo, ...], samples: dict[str, dict[str, list]] | None = None) -> None:
         self.tables = {table.name: table for table in tables}
         self.samples = samples or {}
+        # Values an analyst tied to one field: casefolded value -> (table, column).
+        self.bindings: dict[str, tuple[str, str]] = {}
 
     def as_dict(self) -> dict:
         return {
@@ -34,7 +36,7 @@ class SchemaCatalog:
             lines.append(f"{table.name}({columns})")
             lines.extend(f"FK {table.name}.{fk.column} -> {fk.target_table}.{fk.target_column}" for fk in table.foreign_keys)
             for column, values in self.samples.get(table.name, {}).items():
-                rendered = ", ".join(repr(value) for value in values)
+                rendered = ", ".join(repr(value) for value in values[:8])
                 lines.append(f"VALUES {table.name}.{column}: {rendered}")
         return "\n".join(lines)
 

@@ -20,6 +20,7 @@ logs/
 datasets/*.db
 datasets/.active_database
 datasets/uploads/
+datasets/.veyra-context/
 datasets/test-packs/
 datasets/evaluation/
 datasets/independent-v1*/

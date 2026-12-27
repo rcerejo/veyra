@@ -3,13 +3,14 @@ from datetime import date,datetime,timedelta,timezone
 import re
 
 from app.schemas.query import QueryDateConstraint,QueryTimestampComparison
+from app.query_engine.naming import is_date_name
 from app.query_engine.planner import MONTHS
 
 
 def timestamp_role(catalog,table,hint=''):
     from app.query_engine.compositional import tokens,ref,CoverageError
     from app.query_engine.relationships import _roots
-    candidates=[c for c in catalog.tables[table].columns if any(x in c.name.lower() for x in ('date','timestamp','time')) or c.name.lower().endswith(('_on','_at'))]
+    candidates=[c for c in catalog.tables[table].columns if is_date_name(c.name,('date','timestamp','time'))]
     meaningful=_roots(tokens(hint))-{'their','its','the','date','timestamp','time','on','at'}
     if meaningful:
         scored=[(len(_roots(tokens(c.name))&meaningful),c) for c in candidates]

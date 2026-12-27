@@ -7,6 +7,7 @@ import sqlglot
 from sqlglot import exp
 
 from app.database.schema import SchemaCatalog
+from app.query_engine.naming import is_date_name, is_identifier, named_values, phrase as spoken, tokens, words
 from app.query_engine.planner import MONTHS
 from app.query_engine.semantic import SemanticResult, _time_window, _quote, _qualified
 from app.schemas.query import (ColumnRef, CompositionalQuery, QueryDateConstraint, QueryFilter,
@@ -15,12 +16,6 @@ from app.schemas.query import (ColumnRef, CompositionalQuery, QueryDateConstrain
 
 class CoverageError(ValueError):
     pass
-
-
-def tokens(text):
-    words=re.findall(r'[a-z0-9]+',text.casefold())
-    irregular={'people':'person','children':'child'}
-    return {irregular.get(w,w[:-3]+'y' if w.endswith('ies') else w[:-1] if w.endswith('s') and not w.endswith(('ss','us','status')) else w) for w in words}
 
 
 def ref(table,column):
@@ -62,9 +57,10 @@ def distinct_field(text,catalog,base):
     raw=target[1].strip().rstrip('.')
     qualified=re.fullmatch(r'([a-z_]\w*)\.([a-z_]\w*)',raw)
     if qualified:
-        if qualified[1]!=base or qualified[2] not in {c.name for c in catalog.tables[base].columns}:
+        actual={c.name.casefold():c.name for c in catalog.tables[base].columns}
+        if qualified[1]!=base.casefold() or qualified[2] not in actual:
             raise CoverageError('The distinct field must resolve to the selected source table; specify the required relationship instead of substituting an ID.')
-        return ref(base,qualified[2]),tokens(qualified[2])
+        return ref(base,actual[qualified[2]]),tokens(actual[qualified[2]])
     wanted=tokens(raw)-tokens('the a an number of are there records rows')
     table=catalog.tables[base]
     candidates=[]
@@ -95,11 +91,11 @@ def distinct_field(text,catalog,base):
 
 def numeric_fields(catalog,table):
     fk={k.column for k in catalog.tables[table].foreign_keys}
-    return [c for c in catalog.tables[table].columns if numeric(c) and not c.primary_key and c.name not in fk and not c.name.endswith(('_id','_key'))]
+    return [c for c in catalog.tables[table].columns if numeric(c) and not c.primary_key and c.name not in fk and not is_identifier(c.name)]
 
 
 def date_field(catalog,table):
-    fields=[c.name for c in catalog.tables[table].columns if any(s in c.name.casefold() for s in ('date','timestamp')) or c.name.casefold().endswith(('_at','_on'))]
+    fields=[c.name for c in catalog.tables[table].columns if is_date_name(c.name)]
     if len(fields)!=1:
         raise CoverageError(f'Choose the date field for {table}; found {len(fields)} possible timestamp roles.')
     return ref(table,fields[0])
@@ -236,6 +232,9 @@ def joins_to(catalog,base,targets,question):
     for target in targets:
         if target in joined:
             continue
+        from app.query_engine.relationships import _paths
+        if len(_paths(catalog,base,target))>1:
+            raise CoverageError(f'{base} reaches {target} through more than one table. Specify which relationship to use.')
         path=catalog.join_path(base,target)
         if not path:
             raise CoverageError(f'No explicit relationship connects {base} to {target}.')
@@ -264,6 +263,44 @@ def joins_to(catalog,base,targets,question):
             output.append(QueryJoin(left_table=left,right_table=right,equalities=equalities,constraint_id=identity))
             joined.add(right)
     return output
+
+
+def parent_filters(catalog,base,subject,question,existing):
+    """Ground category values stored on a parent, as in "orders from US customers".
+
+    Only child-to-parent keys are followed, so the filter cannot multiply or drop
+    base rows. A value found in several places is asked about, never picked.
+    """
+    parents=[]
+    frontier=[base]
+    for _ in range(3):
+        frontier=sorted({k.target_table for t in frontier for k in catalog.tables[t].foreign_keys
+                         if k.target_table in catalog.tables}-{base,*parents})
+        parents+=frontier
+    spoken_for=tokens(base)|tokens(' '.join(str(f.value).casefold() for f in existing))
+    for column in catalog.tables[base].columns:
+        spoken_for|=tokens(column.name)
+    found={}
+    for table in parents:
+        for column in catalog.samples.get(table,{}):
+            matched=[v for v in named_values(catalog,table,column,subject,question)
+                     if not tokens(str(v).casefold())<=spoken_for|tokens(table)]
+            if len(matched)>1:
+                raise CoverageError('Multiple category values require an explicit AND/OR choice.')
+            for value in matched:
+                found.setdefault(str(value).casefold(),[]).append((table,column,value))
+    filters=[]
+    for places in found.values():
+        if len(places)>1:
+            mentioned=tokens(subject)
+            scores=[2*(tokens(c)<=mentioned)+(tokens(t)<=mentioned) for t,c,_ in places]
+            places=[p for p,score in zip(places,scores) if score==max(scores)]
+        if len(places)>1:
+            options=' or '.join(f'{t}.{c}' for t,c,_ in places)
+            raise CoverageError(f'"{places[0][2]}" could refer to {options}. Name the field you mean.')
+        table,column,value=places[0]
+        filters.append(QueryFilter(field=ref(table,column),operator='eq',value=value))
+    return filters
 
 
 def parse_dates(text,catalog,base):
@@ -302,18 +339,21 @@ def parse_dates(text,catalog,base):
 
 
 def plan_compositional(question,catalog,today=None):
-    text=question.casefold().strip()
+    question=question.strip()
+    if not re.search(r'\bUS\b',question):
+        question=re.sub(r'\b(show|give|tell|get)(\s+)us\b',r'\1\2me',question,flags=re.I)
+    text=question.casefold()
     plan=None
     try:
         from app.query_engine.activity_planner import plan_activity
-        activity=plan_activity(text,catalog,today=today)
+        activity=plan_activity(text,catalog,today=today,original=question)
         if activity is not None:
             sql=compile_query(activity)
             validate_coverage(activity,sql)
             return SemanticResult(plan=QueryPlan(intent='aggregation',metric='distinct_observed_entities',
                 dimensions=[g.field.column for g in activity.groupings],relevant_tables=[activity.entity,*[j.right_table for j in activity.joins]],composition=activity),sql=sql)
         from app.query_engine.relationships import plan_relationship
-        plan=plan_relationship(text,catalog,today=today)
+        plan=plan_relationship(text,catalog,today=today,original=question)
         if plan is not None:
             sql=compile_query(plan)
             validate_coverage(plan,sql)
@@ -331,8 +371,11 @@ def plan_compositional(question,catalog,today=None):
             raise CoverageError('Two groupings or denominators were requested (for example "per user by country"). Ask for one, or list the groupings together as "by A and B".')
         grouping_text=(re.split(r',?\s+(?:including|counting|deduplicating|not|breaking|allowing)\b',grouping_match[1],maxsplit=1)[0] if grouping_match else '')
         subject=text[:grouping_match.start()] if grouping_match else text
+        # Conditions may follow the grouping ("by country for mobile users"). Blanking the
+        # grouping itself keeps every offset aligned with the original question.
+        conditions=text[:grouping_match.start()]+' '*(grouping_match.end(1)-grouping_match.start())+text[grouping_match.end(1):] if grouping_match else text
         qt=tokens(subject)
-        scores={t:len(tokens(t)&qt)*10+(25 if t.replace('_',' ') in subject else 0) for t in catalog.tables}
+        scores={t:len(tokens(t)&qt)*10+(25 if spoken(t) in subject else 0) for t in catalog.tables}
         average=bool(re.search(r'\b(average|avg|mean)\b',text))
         summing=bool(re.search(r'\b(total|sum|net|how much)\b',text))
         counting=bool(re.search(r'\b(how many|counts?|number of)\b',text))
@@ -350,7 +393,13 @@ def plan_compositional(question,catalog,today=None):
         else:
             ranked=sorted(scores,key=lambda t:(-scores[t],t))
             if not ranked or scores[ranked[0]]==0:
-                raise CoverageError('I could not identify the fact/entity table. Specify its name or configure an entity mapping.')
+                raise CoverageError('I could not identify the fact/entity table. Use its name, or teach Veyra which table your word means.')
+            # "Count gifts for gold customers" counts gifts: the noun after the verb leads.
+            # If the other table goes unused, the related-table check below still refuses.
+            head=re.match(r'(?:how many|count|number of|list|show)\s+(?:all\s+|the\s+)*(.+)',text)
+            lead=[t for t in ranked if scores[t]==scores[ranked[0]] and head and tokens(' '.join(words(head[1])[:len(words(t))]))==tokens(t)]
+            if len(lead)==1:
+                ranked=lead
             if len(ranked)>1 and scores[ranked[0]]==scores[ranked[1]]:
                 raise CoverageError('I found multiple equally likely tables: '+', '.join(t for t in ranked if scores[t]==scores[ranked[0]])+'. Specify the entity or relationship.')
             base=ranked[0]
@@ -375,7 +424,7 @@ def plan_compositional(question,catalog,today=None):
                     for c in table.columns:
                         ct=tokens(c.name)-{'id','key'}
                         if ct and ct<=pt:
-                            identifier=c.primary_key or c.name.endswith(('_id','_key'))
+                            identifier=c.primary_key or is_identifier(c.name)
                             score=len(ct)*10+len(tokens(table.name)&pt)*3+(1 if table.name==base else 0)+(0 if identifier else 5)
                             candidates.append((score,table.name,c.name))
                 candidates.sort(reverse=True)
@@ -408,12 +457,12 @@ def plan_compositional(question,catalog,today=None):
                 raise CoverageError('A distinct participating-entity count needs the related fact table and participation condition; configure that relationship explicitly.')
         # Equality filters are based on bounded safe category samples.
         explicit_equalities=[]
-        sample_subject=subject
+        sample_subject=conditions
         # Terminal prose punctuation is not part of an unquoted value. Quoted
         # literals (including their punctuation) remain untouched.
         equality_question=question.rstrip().rstrip('.?!')
         for column in catalog.tables[base].columns:
-            phrase=r'[ _]+'.join(re.escape(p) for p in column.name.split('_'))
+            phrase=r'[ _]*'.join(re.escape(p) for p in words(column.name))
             value_pattern=r'(\"[^\"]*\"|\'[^\']*\'|[^\s,;?!]+)'
             matches=list(re.finditer(r'\b'+phrase+r'\s+(?:is|equals|=)\s+'+value_pattern,equality_question,re.I))
             # A bounded numeric adjective form: "with zero fee". Do not
@@ -431,25 +480,22 @@ def plan_compositional(question,catalog,today=None):
                 explicit_equalities.append((column,match[1]))
                 # A value bound to one explicit field is not a category predicate
                 # on every other column which happens to contain the same value.
-                if match.start()<len(subject):
-                    sample_subject=sample_subject[:match.start()]+' '*(min(match.end(),len(subject))-match.start())+sample_subject[min(match.end(),len(subject)):]
-        for table,columns in catalog.samples.items():
-            if table!=base:
-                continue
-            for column,values in columns.items():
-                matched=[v for v in values if re.search(r'(?<!\w)'+re.escape(str(v).casefold())+r'(?!\w)',sample_subject)]
-                if len(matched)>1:
-                    raise CoverageError('Multiple category values require an explicit AND/OR choice.')
-                if matched:
-                    plan.filters.append(QueryFilter(field=ref(table,column),operator='eq',value=matched[0]))
+                sample_subject=sample_subject[:match.start()]+' '*(match.end()-match.start())+sample_subject[match.end():]
+        for column in catalog.samples.get(base,{}):
+            matched=named_values(catalog,base,column,sample_subject,question)
+            if len(matched)>1:
+                raise CoverageError('Multiple category values require an explicit AND/OR choice.')
+            if matched:
+                plan.filters.append(QueryFilter(field=ref(base,column),operator='eq',value=matched[0]))
+        plan.filters.extend(parent_filters(catalog,base,sample_subject,question,plan.filters))
         # Explicit column equality supports values not present in samples.
         equality_words=set()
         has_numeric_equality=False
         for column,raw in explicit_equalities:
             value=equality_value(column,raw)
-            plan.filters=[f for f in plan.filters if f.field.column!=column.name]
+            plan.filters=[f for f in plan.filters if f.field!=ref(base,column.name)]
             plan.filters.append(QueryFilter(field=ref(base,column.name),operator='eq',value=value))
-            equality_words|=tokens(raw)
+            equality_words|=tokens(raw.casefold())
             has_numeric_equality|=numeric(column)
         numeric_columns=numeric_fields(catalog,base)
         mentioned=[c for c in numeric_columns if (tokens(c.name)-{'id','key'})&tokens(subject)]
@@ -465,7 +511,7 @@ def plan_compositional(question,catalog,today=None):
                 raise CoverageError('Specify the numeric field whose values must be negative.')
             plan.filters.append(QueryFilter(field=ref(base,candidate.name),operator='lt',value=0))
         if re.search(r'\b(missing|null|nonmissing)\b',text):
-            fields=[c for c in catalog.tables[base].columns if not c.primary_key and not c.name.endswith(('_id','_key')) and (tokens(c.name)-{'id','key'})&tokens(subject)]
+            fields=[c for c in catalog.tables[base].columns if not c.primary_key and not is_identifier(c.name) and (tokens(c.name)-{'id','key'})&tokens(subject)]
             if len(fields)!=1:
                 raise CoverageError('Specify which field is missing or nonmissing.')
             plan.filters.append(QueryFilter(field=ref(base,fields[0].name),operator='not_null' if 'nonmissing' in text else 'is_null'))
@@ -484,7 +530,7 @@ def plan_compositional(question,catalog,today=None):
             raise CoverageError('The requested condition could not be grounded. Specify its table, field, operator and value.')
         if re.search(r'\b(not|except|or|between)\b|[<>!=]',text.replace('on or after','on after')):
             raise CoverageError('This predicate form needs an explicit supported condition; it will not be omitted.')
-        plan.joins=joins_to(catalog,base,[g.field.table for g in plan.groupings],text)
+        plan.joins=joins_to(catalog,base,[*[g.field.table for g in plan.groupings],*[f.field.table for f in plan.filters]],text)
         if plan.joins:
             plan.requested_operations.append('relationships')
         if re.search(r'\b(top|most|heaviest|descending|ascending|break ties|breaking ties)\b',text.replace('at most','at maximum')):
@@ -512,17 +558,22 @@ def plan_compositional(question,catalog,today=None):
         # Account for leftover content words rather than accepting an unknown adjective
         # as permission to return every row. This is bounded grammar coverage, not a
         # claim of complete natural-language understanding.
-        grammar=tokens('show list give me all records rows data instances how many are there exist count number of total sum net average mean avg what was were much nonmissing missing null negative distinct unique different in on from during for between to through inclusive before after or and at least most greater less than over under heavier whose where is equals of the a an each day daily grouped including states with please break down amounts relationships ledger limit first only')
-        known=set(grammar)|set(MONTHS)|equality_words|distinct_words|tokens(' '.join(str(f.value) for f in plan.filters if f.value is not None))
+        grammar=tokens('show list give me all records rows data instances how many are there exist count number of total sum net average mean avg what was were much nonmissing missing null negative distinct unique different in on from during for between to through inclusive before after or and at least most greater less than over under heavier whose where is equals of the a an each day daily grouped including states with please break down amounts relationships ledger limit first only come came made did do we')
+        known=set(grammar)|set(MONTHS)|equality_words|distinct_words|tokens(' '.join(str(f.value).casefold() for f in plan.filters if f.value is not None))
+        measured={base,*[g.field.table for g in plan.groupings]}
         for table in connected:
             known|=tokens(table)
+            if table not in measured:
+                # Joined only to filter: just the filtered field is represented.
+                known|=tokens(' '.join(f.field.column for f in plan.filters if f.field.table==table))
+                continue
             for column in catalog.tables[table].columns:
                 known|=tokens(column.name)
         residual={w for w in tokens(subject)-known if not w.isdigit()}
         # Conditions may also follow the grouping ("by country excluding US"). Column
         # names there are only grounded as the groupings actually compiled.
         if grouping_match:
-            tail_known=set(grammar)|set(MONTHS)|tokens('by per each and week month last this')|tokens(' '.join(str(f.value) for f in plan.filters if f.value is not None))
+            tail_known=set(grammar)|set(MONTHS)|tokens('by per each and week month last this')|tokens(' '.join(str(f.value).casefold() for f in plan.filters if f.value is not None))
             tail_known|=equality_words|distinct_words
             for g in plan.groupings:
                 tail_known|=tokens(g.field.column)|tokens(g.field.table)
@@ -534,12 +585,13 @@ def plan_compositional(question,catalog,today=None):
                 tail_known|=tokens(f.field.column)
             for d in plan.dates:
                 tail_known|=tokens(d.field.column)
-            tail_known|=tokens(base)
+            for table in connected:
+                tail_known|=tokens(table)
             residual|={w for w in tokens(text[grouping_match.start():])-tail_known if not w.isdigit()}
         # Simple viewing/view morphology is shared by schema and ordinary prose.
         residual={w for w in residual if not (w.endswith('ing') and w[:-3] in known)}
         if residual:
-            raise CoverageError('These requested terms are not grounded in the plan: '+', '.join(sorted(residual))+'. Specify the field/condition or approve a semantic mapping.')
+            raise CoverageError('These requested terms are not grounded in the plan: '+', '.join(sorted(residual))+'. Rephrase them using the table and column names, or teach Veyra what they mean.')
         sql=compile_query(plan)
         validate_coverage(plan,sql)
         filters={f'{f.field.table}.{f.field.column}':f.value for f in plan.filters if f.operator=='eq' and f.value is not None}

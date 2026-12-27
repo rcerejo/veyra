@@ -1,12 +1,22 @@
 # Semantic mapping audit and next implementation contract
 
-Status: design/audit only. No mapping API, persistence, projection adapter or approval UI is implemented by the independent-evaluation increment.
+Status: the vocabulary part is implemented (see below). Metric definitions, mapping transforms, canonical projections and an approval workflow remain design only.
+
+## Implemented: workspace vocabulary
+
+People can name existing tables, columns and stored text values in their own words, in Schema Explorer or directly from an unanswered question. `backend/app/query_engine/context.py` rewrites those phrases to schema names before planning, so every existing coverage check still applies to the result.
+
+- A term is vocabulary only. It cannot define a metric, join, condition or SQL expression, and words the planner already interprets (such as "total" or "retention") are rejected.
+- Terms are stored as JSON in `.veyra-context/` beside the databases, never inside them. Each file belongs to one database and one schema fingerprint. If the schema changes, the terms pause until someone reviews and saves them again.
+- Saves check the database, fingerprint and version, so a stale tab cannot overwrite newer terms or write to a different database. Only the latest version is kept; there is no history yet.
+- Responses list each reading in `interpretations`, including the small set of built-in synonyms. Those apply only when the word is absent from the schema and exactly one table matches.
+- Anyone who can use the workspace can edit terms. This is not an authenticated approval or audit system.
 
 ## Current behavior
 
 `ActivityMetricService` declares canonical required fields in `ACTIVITY_DEFINITIONS` and checks them before calculation. Retention directly requires users.user_id/signup_date and events.user_id/event_timestamp. Funnels require the canonical events table and an explicitly supplied step list/window. Experimentation requires experiments, experiment_assignments and events, with an optional compatible sessions table. Growth and prediction also use canonical product fields. These checks are safety contracts, not a semantic mapping system.
 
-`SchemaCatalog` discovers identifiers and explicit foreign-key paths. The NL semantic planner matches lexical names and sampled categorical values, but does not persist an approved business interpretation. The registry stores a globally selected database, not user/workspace-scoped metadata. The Settings page uploads/selects databases; Schema Explorer displays structure. Neither approves business definitions.
+`SchemaCatalog` discovers identifiers and explicit foreign-key paths. The NL semantic planner matches lexical names (including camelCase and common abbreviations), sampled categorical values, and values on parent tables reached through declared foreign keys. Workspace vocabulary persists names, not approved business definitions. The registry stores a globally selected database, not user/workspace-scoped metadata. The Settings page uploads/selects databases; Schema Explorer displays structure and edits vocabulary. Neither approves business definitions.
 
 ## Proposed minimal implementation
 

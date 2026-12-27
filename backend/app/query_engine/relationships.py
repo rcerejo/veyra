@@ -5,6 +5,7 @@ No database access, schema-specific aliases, metric inference, or evaluator impo
 from collections import deque
 import re
 
+from app.query_engine.naming import is_date_name,named_values
 from app.schemas.query import CompositionalQuery,QueryExistence,QueryFilter,QueryJoin,QueryMeasure,QueryTimestampComparison
 
 
@@ -99,7 +100,7 @@ def _edge(catalog,left,right,phrase):
     return identity,equalities
 
 
-def plan_relationship(text,catalog,today=None):
+def plan_relationship(text,catalog,today=None,original=None):
     from app.query_engine.compositional import tokens,ref,CoverageError
     from app.query_engine.temporal import split_window,split_anchor_comparison,timestamp_role,calendar_window
     match=re.fullmatch(r'(.+?)\s+(without|with no|have no|has no|have|has|belongs? to|with)\s+(.+?)[?.!]*',text)
@@ -109,7 +110,7 @@ def plan_relationship(text,catalog,today=None):
             outer_candidate=_match_table(prefix,catalog)
             candidates=[]
             for table,columns in catalog.samples.items():
-                matched={str(v) for values in columns.values() for v in values if re.search(r'(?<!\w)'+re.escape(str(v).lower())+r'(?!\w)',prefix)}
+                matched={str(v) for column in columns for v in named_values(catalog,table,column,prefix,original)}
                 if matched:
                     candidates.append((table,matched))
             if outer_candidate and len(candidates)==1 and candidates[0][0]!=outer_candidate:
@@ -160,7 +161,7 @@ def plan_relationship(text,catalog,today=None):
     if inner_window or comparison_operator:
         # Entity/category words are not implicit date roles. Prefer an explicitly
         # mentioned date-field stem; otherwise require exactly one date column.
-        date_columns=[c for c in catalog.tables[target].columns if any(s in c.name.lower() for s in ('date','timestamp','time')) or c.name.lower().endswith(('_on','_at'))]
+        date_columns=[c for c in catalog.tables[target].columns if is_date_name(c.name,('date','timestamp','time'))]
         role_hint=' '.join(w for w in tokens(related_text) if any(_roots({w})&_roots(tokens(c.name)) for c in date_columns))
         inner_role=timestamp_role(catalog,target,role_hint)
         if inner_window:
@@ -184,8 +185,8 @@ def plan_relationship(text,catalog,today=None):
         joins.append(QueryJoin(left_table=left,right_table=right,equalities=equalities,constraint_id=identity))
     filters=[]
     used_values=set()
-    for column,values in catalog.samples.get(target,{}).items():
-        matched=[v for v in values if re.search(r'(?<!\w)'+re.escape(str(v).casefold())+r'(?!\w)',related_text)]
+    for column in catalog.samples.get(target,{}):
+        matched=named_values(catalog,target,column,related_text,original)
         if len(matched)>1:
             raise CoverageError('Multiple category values need an explicit supported Boolean condition.')
         if matched:
@@ -195,7 +196,7 @@ def plan_relationship(text,catalog,today=None):
             filters.append(QueryFilter(field=ref(target,column),operator='eq',value=value))
             used_values.add(str(value))
     known=_roots(tokens(target))|tokens('a an any the record records ledger')
-    known|=_roots(tokens(' '.join(used_values)))
+    known|=_roots(tokens(' '.join(used_values).casefold()))
     # Only consume role words from the selected constraint, never from all edges.
     known|=_roots(tokens(' '.join(a.column+' '+b.column for a,b in correlations)))
     for d in inner_dates:

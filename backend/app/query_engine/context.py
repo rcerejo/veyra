@@ -1,0 +1,261 @@
+"""A workspace's own words for its tables, columns and values.
+
+Terms are vocabulary only. They rename a phrase to an identifier or stored value that
+already exists; they cannot define a metric, a join or a condition. Definitions live
+beside the databases (never inside them), belong to one database and one schema, and
+stop applying when that schema changes until someone reviews them.
+"""
+from contextlib import closing
+from difflib import get_close_matches
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+import threading
+
+from app.database.registry import DatabaseRegistry
+from app.query_engine.naming import FUNCTION_WORDS,phrase,singular,tokens,words
+from app.query_engine.planner import MONTHS
+from app.schemas.context import DatasetContext,Interpretation
+
+# Words the planner itself gives meaning to. Renaming one would change what a question asks.
+RESERVED=FUNCTION_WORDS|set(MONTHS)|set('''after or not then than total sum net mean avg median top most least highest lowest
+    last this next before since between during through daily weekly monthly yearly day week month year today yesterday
+    distinct unique different missing null equals where whose having without except excluding only first limit
+    retention churn conversion funnel activation ratio fraction percent rate list show give tell compare'''.split())
+PROSE=RESERVED|set('''what which who when why how was were did does do have has had been being there their its these those
+    please can could would should you your our want need see find display break down each every much many
+    exist existing row record data instance amount all make made come came get got us'''.split())
+# Everyday names for the same kind of thing. Used only when a word is absent from the
+# schema and exactly one table answers to a sibling; the reading is always reported.
+SYNONYMS=[{'customer','client'},{'order','purchase'},{'product','item'},{'employee','staff','worker'},
+    {'company','organization','organisation','business'},{'supplier','vendor'},{'invoice','bill'}]
+_lock=threading.Lock()
+
+
+class ContextError(ValueError):
+    pass
+
+
+class ContextConflict(ContextError):
+    pass
+
+
+def fingerprint(catalog):
+    shape=[[t.name,[[c.name,c.data_type,c.primary_key] for c in t.columns],
+            sorted([k.constraint_id,k.sequence,k.column,k.target_table,k.target_column] for k in t.foreign_keys)]
+           for t in sorted(catalog.tables.values(),key=lambda t:t.name)]
+    return hashlib.sha256(json.dumps(shape).encode()).hexdigest()
+
+
+class ContextStore:
+    def __init__(self,default_path):
+        self.root=DatabaseRegistry(default_path).root
+        self.folder=self.root/'.veyra-context'
+
+    def _file(self,database):
+        path=Path(database).resolve()
+        if not path.is_relative_to(self.root):
+            return None,path.name
+        name=path.relative_to(self.root).as_posix()
+        return self.folder/(hashlib.sha256(name.encode()).hexdigest()+'.json'),name
+
+    def load(self,database,catalog):
+        current=fingerprint(catalog)
+        file,name=self._file(database)
+        empty=DatasetContext(database=name,fingerprint=current)
+        if file is None or not file.is_file():
+            return empty
+        try:
+            saved=DatasetContext.model_validate_json(file.read_text(encoding='utf-8'))
+        except (OSError,ValueError):
+            raise ContextError(f'The saved vocabulary for {name} cannot be read. Repair or remove {file.name} in the .veyra-context folder.') from None
+        return saved.model_copy(update={'database':name,'stale':saved.fingerprint!=current,'fingerprint':current})
+
+    def save(self,adapter,catalog,update):
+        file,name=self._file(adapter.path)
+        if file is None:
+            raise ContextError('Vocabulary can only be saved for databases in this workspace.')
+        if update.database!=name:
+            raise ContextConflict('A different database is connected now. Reload before saving.')
+        if update.fingerprint!=fingerprint(catalog):
+            raise ContextConflict('The database structure changed. Reload and review your words before saving.')
+        check_terms(update.terms,catalog,adapter)
+        with _lock:
+            try:
+                previous=self.load(adapter.path,catalog).version
+            except ContextError:
+                previous=update.version  # Saving a reviewed list replaces an unreadable file.
+            if previous!=update.version:
+                raise ContextConflict('Someone else changed this vocabulary. Reload before saving.')
+            saved=DatasetContext(database=name,fingerprint=update.fingerprint,version=previous+1,terms=update.terms)
+            self.folder.mkdir(parents=True,exist_ok=True)
+            fd,temporary=tempfile.mkstemp(prefix='.saving-',dir=self.folder)
+            try:
+                with os.fdopen(fd,'w',encoding='utf-8') as handle:
+                    handle.write(saved.model_dump_json(indent=2))
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(temporary,file)
+            finally:
+                Path(temporary).unlink(missing_ok=True)
+        return saved
+
+
+def _key(text):
+    return tuple(singular(w) for w in words(text.casefold()))
+
+
+def check_terms(terms,catalog,adapter):
+    taken={}
+    names={_key(phrase(t)):t for t in catalog.tables}
+    for table in catalog.tables.values():
+        names.update({_key(phrase(c.name)):f'{table.name}.{c.name}' for c in table.columns})
+    for term in terms:
+        key=_key(term.phrase)
+        if not key:
+            raise ContextError('A word or phrase needs at least one letter or number.')
+        if set(key)<={singular(w) for w in RESERVED}|RESERVED or all(k.isdigit() for k in key):
+            raise ContextError(f'"{term.phrase}" already has a meaning in questions. Choose a more specific phrase.')
+        if key in taken:
+            raise ContextError(f'"{term.phrase}" is defined twice. Each phrase can mean one thing.')
+        taken[key]=term
+        table=catalog.tables.get(term.table)
+        if table is None:
+            raise ContextError(f'There is no table named {term.table}.')
+        if term.column is not None and term.column not in {c.name for c in table.columns}:
+            raise ContextError(f'{term.table} has no column named {term.column}.')
+        if key in names and term.value is None:
+            raise ContextError(f'"{term.phrase}" is already the name of {names[key]}.')
+        if term.value is not None:
+            with closing(adapter._connect()) as connection:
+                quoted=['"'+n.replace('"','""')+'"' for n in (term.column,term.table)]
+                found=connection.execute(f'SELECT 1 FROM {quoted[1]} WHERE {quoted[0]} = ? LIMIT 1',(term.value,)).fetchone()
+            if not found:
+                raise ContextError(f'{term.table}.{term.column} has no value "{term.value}". Values must match the data exactly.')
+    values={}
+    for term in terms:
+        if term.value is not None:
+            place=values.setdefault(term.value.casefold(),(term.table,term.column))
+            if place!=(term.table,term.column):
+                raise ContextError(f'"{term.value}" is mapped to both {".".join(place)} and {term.table}.{term.column}. Keep one.')
+
+
+def _meaning(term):
+    if term.value is not None:
+        return f'{term.table}.{term.column} = {term.value}'
+    return f'{term.table}.{term.column}' if term.column else f'the {term.table} table'
+
+
+def _replacement(term,catalog):
+    if term.value is not None:
+        return term.value
+    if term.column is None:
+        return phrase(term.table)
+    shared=sum(any(_key(phrase(c.name))==_key(phrase(term.column)) for c in t.columns) for t in catalog.tables.values())>1
+    return (phrase(term.table)+' ' if shared else '')+phrase(term.column)
+
+
+def vocabulary(catalog):
+    known=set()
+    for table in catalog.tables.values():
+        known|=tokens(table.name)
+        for column in table.columns:
+            known|=tokens(column.name)
+    for columns in catalog.samples.values():
+        for values in columns.values():
+            for value in values:
+                known|=tokens(str(value).casefold())
+    return known
+
+
+def interpret(question,catalog,context=None):
+    """Rewrite known phrases to schema names; report every reading that was applied."""
+    terms={}
+    if context and not context.stale:
+        for term in context.terms:
+            terms[_key(term.phrase)]=(_replacement(term,catalog),_meaning(term),'workspace',term)
+    # Quoted text is a literal value and is never reinterpreted.
+    quoted=[m.span() for m in re.finditer(r'"[^"]*"|(?<!\w)\'[^\']*\'(?!\w)',question)]
+    found=[(singular(m[0].casefold()),m.start(),m.end()) for m in re.finditer(r'[A-Za-z0-9_]+',question)
+           if not any(a<=m.start()<b for a,b in quoted)]
+    known=vocabulary(catalog)
+    tables={}
+    for name in catalog.tables:
+        if len(tokens(name))==1:
+            tables.setdefault(next(iter(tokens(name))),[]).append(name)
+    longest=max((len(k) for k in terms),default=1)
+    output=[]
+    applied=[]
+    position=0
+    i=0
+    while i<len(found):
+        chosen=None
+        for width in range(min(longest,len(found)-i),0,-1):
+            entry=terms.get(tuple(w for w,_,_ in found[i:i+width]))
+            if entry and re.fullmatch(r'[\s\-/&\']*',''.join(question[found[j][2]:found[j+1][1]] for j in range(i,i+width-1))):
+                chosen=(width,entry)
+                break
+        word=found[i][0]
+        if chosen is None and word not in known and word not in PROSE:
+            siblings={s for group in SYNONYMS if word in group for s in group if s!=word}
+            matches=[t for s in siblings for t in tables.get(s,[])]
+            if len(matches)==1:
+                chosen=(1,(phrase(matches[0]),f'the {matches[0]} table','built_in',None))
+        if chosen is None:
+            i+=1
+            continue
+        width,(replacement,meaning,source,term)=chosen
+        start,end=found[i][1],found[i+width-1][2]
+        if (term is None or term.value is None) and re.search(r'(?:\b(?:is|equals)|=)\s*$',question[:start]):
+            i+=width  # The right-hand side of an equality is data, not a field name.
+            continue
+        output.append(question[position:start]+replacement)
+        position=end
+        reading=Interpretation(phrase=question[start:end],meaning=meaning,source=source)
+        if reading not in applied:
+            applied.append(reading)
+        if term is not None and term.value is not None:
+            sampled=catalog.samples.setdefault(term.table,{}).setdefault(term.column,[])
+            if term.value not in sampled:
+                sampled.append(term.value)
+            catalog.bindings[term.value.casefold()]=(term.table,term.column)
+        i+=width
+    return ''.join(output)+question[position:],applied
+
+
+def unknown_words(question,catalog):
+    """Words that name nothing in this database and that the planner does not use."""
+    known=vocabulary(catalog)|{singular(w) for w in PROSE}|PROSE
+    text=re.sub(r'"[^"]*"','',question)
+    return list(dict.fromkeys(w for w in re.findall(r'[A-Za-z][A-Za-z0-9]*',text)
+                              if len(w)>2 and singular(w.casefold()) not in known and w.casefold() not in known))[:5]
+
+
+def suggestions(question,catalog,plans):
+    """Offer only questions this planner can actually answer on this database."""
+    options=[]
+    names=sorted({w for t in catalog.tables.values() for w in [*words(t.name),*[w for c in t.columns for w in words(c.name)]] if len(w)>3})
+    corrected=question
+    for word in unknown_words(question,catalog):
+        close=get_close_matches(word.casefold(),names,1,.8)
+        if close:
+            corrected=re.sub(r'\b'+re.escape(word)+r'\b',close[0],corrected)
+    if corrected!=question:
+        options.append(corrected)
+    asked=tokens(question.casefold())
+    ranked=sorted(catalog.tables.values(),key=lambda t:-sum(len(tokens(n)&asked) for n in (t.name,*[c.name for c in t.columns])))
+    for table in ranked[:3]:
+        columns=sorted(catalog.samples.get(table.name,{}),key=lambda c:-len(tokens(c)&asked))
+        if columns:
+            options.append(f'Count {phrase(table.name)} by {phrase(columns[0])}')
+        options.append(f'How many {phrase(table.name)} are there?')
+    result=[]
+    for option in dict.fromkeys(options):
+        if plans(option):
+            result.append(option)
+        if len(result)==3:
+            break
+    return result

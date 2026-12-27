@@ -11,6 +11,7 @@ from app.core.config import Settings
 from app.database.schema import SchemaCatalog
 from app.database.sqlite import SQLiteAdapter
 from app.database.registry import DatabaseRegistry
+from app.query_engine.context import ContextStore, interpret, suggestions, unknown_words
 from app.query_engine.planner import deterministic_sql, plan_question
 from app.query_engine.semantic import _date_column
 from app.query_engine.compositional import plan_compositional, validate_coverage, CoverageError
@@ -23,6 +24,7 @@ class QueryService:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.adapter = SQLiteAdapter(DatabaseRegistry(settings.database_path).active_path())
+        self.context = ContextStore(settings.database_path)
         self.ollama = OllamaClient(settings.ollama_url, settings.ollama_model,settings.sql_examples_path)
 
     async def ask(self, request: QueryRequest) -> QueryResponse | ClarificationResponse:
@@ -30,11 +32,19 @@ class QueryService:
             return ClarificationResponse(question=request.question,message='VEYRA supports read-only analysis. Data modification requests cannot be executed.',suggestions=[])
         started = time.perf_counter()
         def discover_catalog():
-            return SchemaCatalog(self.adapter.discover_schema(), self.adapter.profile_values())
-        catalog = await run_in_threadpool(discover_catalog)
-        sql = deterministic_sql(request.question)
+            catalog = SchemaCatalog(self.adapter.discover_schema(), self.adapter.profile_values(sample_limit=50))
+            return catalog, self.context.load(self.adapter.path, catalog)
+        catalog, context = await run_in_threadpool(discover_catalog)
+        # Everything below plans the question in the database's own words.
+        asked, interpretations = interpret(request.question, catalog, context)
+        def clarify(message, suggest=False):
+            plans = lambda option: plan_compositional(option, catalog).sql is not None
+            return ClarificationResponse(question=request.question, message=message, interpretations=interpretations,
+                unknown_words=unknown_words(asked, catalog),
+                suggestions=suggestions(asked, catalog, plans) if suggest else [])
+        sql = deterministic_sql(asked)
         # Templates already refuse words they do not cover; symbols are not words.
-        if re.search(r'[<>=]|!=',request.question):
+        if re.search(r'[<>=]|!=',asked):
             sql=None
         if sql is not None:
             try:
@@ -43,25 +53,21 @@ class QueryService:
                 # Demo-specific templates must not override an unfamiliar schema.
                 sql=None
         if sql is not None:
-            plan = plan_question(request.question)
+            plan = plan_question(asked)
             source = "deterministic"
         else:
-            semantic = plan_compositional(request.question, catalog)
+            semantic = plan_compositional(asked, catalog)
             plan = semantic.plan
             sql = semantic.sql
             source = "semantic"
             if sql is None and semantic.clarification:
-                return ClarificationResponse(
-                    question=request.question,
-                    message=semantic.clarification,
-                    suggestions=list(semantic.suggestions),
-                )
+                return await run_in_threadpool(clarify, semantic.clarification, True)
             if sql is not None and plan.composition and temporal_fields(plan.composition):
                 try:
                     for field in temporal_fields(plan.composition):
                         await run_in_threadpool(validate_timestamp_column,self.adapter,field)
                 except CoverageError as exc:
-                    return ClarificationResponse(question=request.question,message=str(exc),suggestions=[])
+                    return clarify(str(exc))
             elif sql is not None and plan.time_range and plan.relevant_tables:
                 table=plan.relevant_tables[0]
                 column=(plan.composition.dates[0].field.column if plan.composition and plan.composition.dates else _date_column(catalog,table))
@@ -79,16 +85,12 @@ class QueryService:
                             invalid=True
                             break
                     if invalid:
-                        return ClarificationResponse(question=request.question,message=f'{table}.{column} contains mixed or invalid date formats. Confirm the date interpretation or normalize the field before filtering by calendar dates.',suggestions=[])
+                        return clarify(f'{table}.{column} contains mixed or invalid date formats. Confirm the date interpretation or normalize the field before filtering by calendar dates.')
         if (sql is None or self.settings.prefer_model_sql) and await self.ollama.available():
             source = "ollama"
-            sql = await self.ollama.generate_sql(request.question, plan, catalog.prompt_context(plan.relevant_tables or None))
+            sql = await self.ollama.generate_sql(asked, plan, catalog.prompt_context(plan.relevant_tables or None))
         if sql is None:
-            return ClarificationResponse(
-                question=request.question,
-                message="I could not map that question to a safe deterministic query, and the local model is unavailable. Please make the metric and grouping explicit.",
-                suggestions=["How many users are there?", "Show users by acquisition channel", "Show daily active users"],
-            )
+            return await run_in_threadpool(clarify, "I could not map that question to a safe query, and the local model is unavailable. Name the table, the measure and any grouping.", True)
         correction_attempts = 0
         schema_context = catalog.prompt_context(plan.relevant_tables or None)
         while True:
@@ -101,14 +103,13 @@ class QueryService:
                 )
                 break
             except CoverageError as exc:
-                return ClarificationResponse(question=request.question,
-                    message=f'I withheld this query because an analytical operation was not preserved: {exc}',suggestions=[])
+                return clarify(f'I withheld this query because an analytical operation was not preserved: {exc}')
             except (UnsafeQueryError, sqlite3.Error) as exc:
                 if source != "ollama" or correction_attempts >= 2:
                     raise
                 correction_attempts += 1
                 sql = await self.ollama.correct_sql(
-                    request.question, plan, schema_context, sql, str(exc)
+                    asked, plan, schema_context, sql, str(exc)
                 )
         duration = (time.perf_counter() - started) * 1000
         explanation = f"Returned {len(rows)} row{'s' if len(rows) != 1 else ''} from a validated, read-only query."
@@ -117,6 +118,6 @@ class QueryService:
             metadata=QueryMetadata(source=source, duration_ms=round(duration, 2), row_count=len(rows), truncated=truncated,
                                    model=self.settings.ollama_model if source == "ollama" else None,
                                    correction_attempts=correction_attempts),
-            explanation=explanation,
+            explanation=explanation, interpretations=interpretations,
         )
 
