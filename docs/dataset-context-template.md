@@ -2,7 +2,7 @@
 
 Use this brief to explain an unfamiliar dataset to the developer/analyst configuring Veyra. Fill in only what is known; mark unknown definitions as unknown. Do not include credentials, customer records, emails, or other personal data. Schema DDL, fabricated examples and approved aggregate outputs are usually sufficient.
 
-**What Veyra can load:** table and column descriptions and alternative names (sections 2 and 3). Use **Schema Explorer → Download template**, fill it in and attach it as CSV. The rest of this brief is for people: metric definitions, time contracts and relationships are not applied automatically and still need the mapping workflow in `semantic-layer-design.md`.
+**What Veyra can load:** table and column descriptions and alternative names (sections 2 and 3). Use **Schema Explorer → Download template**, fill it in and attach it as CSV. The rest of this brief is for people: metric definitions, time contracts and relationships are not applied automatically (each table's default date can be chosen in Schema Explorer) and still need the mapping workflow in `semantic-layer-design.md`.
 
 ## 1. Dataset and business meaning
 

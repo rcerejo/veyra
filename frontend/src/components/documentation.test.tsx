@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { DatasetContext, SchemaTable } from '../types/api'
-import { DocumentationPanel } from './Documentation'
+import { DateDefaults, DocumentationPanel } from './Documentation'
 import { documentationTemplate, mergeDocumentation, parseCsv, withNote } from './documentationFile'
 
 const column = (name: string) => ({ name, data_type: 'TEXT', nullable: true, primary_key: false })
 const tables: SchemaTable[] = [{ name: 'sales', columns: [column('gmv'), column('seg3')], foreign_keys: [], sample_values: {} }]
-const context: DatasetContext = { database: 'uploads/shop.db', fingerprint: 'f', version: 0, stale: false, terms: [], notes: [],
+const context: DatasetContext = { database: 'uploads/shop.db', fingerprint: 'f', version: 0, stale: false, terms: [], notes: [], dates: [], date_choices: [{ table: 'sales', columns: ['created_at', 'paid_at'] }],
   database_notes: [{ table: 'sales', column: 'gmv', text: 'Turnover, "gross"' }], review: [{ table: 'sales', column: 'seg3', reason: 'Unclear.' }] }
 
 describe('documentation files', () => {
@@ -34,6 +34,12 @@ describe('documentation files', () => {
     const template = documentationTemplate(tables, noted)
     expect(template).toContain("'=1+1")
     expect(mergeDocumentation(template, tables, noted).described).toBe(0)
+  })
+  it('offers one default date per table and leaves it unset until chosen', () => {
+    const show = (value: DatasetContext) => renderToStaticMarkup(<DateDefaults context={value} busy={false} onSave={async () => true}/>)
+    expect(show(context)).toContain('<option value="" selected="">Ask me each time</option>')
+    expect(show({ ...context, dates: [{ table: 'sales', column: 'paid_at' }] })).toContain('<option value="paid_at" selected="">paid_at</option>')
+    expect(show({ ...context, date_choices: [] })).toBe('')
   })
   it('lists unclear columns with a way to describe them', () => {
     const html = renderToStaticMarkup(<DocumentationPanel tables={tables} context={context} busy={false} onSave={async () => true}/>)

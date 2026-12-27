@@ -129,7 +129,7 @@ def schema(settings: Settings = Depends(get_settings)) -> dict:
 def read_context(settings: Settings = Depends(get_settings)) -> DatasetContext:
     try:
         adapter = _active_adapter(settings)
-        return ContextStore(settings.database_path).describe(adapter, SchemaCatalog(adapter.discover_schema()))
+        return ContextStore(settings.database_path).overview(adapter, SchemaCatalog(adapter.discover_schema()))
     except ContextError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except OSError as exc:
@@ -142,7 +142,7 @@ def save_context(update: ContextUpdate, settings: Settings = Depends(get_setting
         adapter = _active_adapter(settings)
         store, catalog = ContextStore(settings.database_path), SchemaCatalog(adapter.discover_schema())
         store.save(adapter, catalog, update)
-        return store.describe(adapter, catalog)
+        return store.overview(adapter, catalog)
     except ContextConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ContextError as exc:

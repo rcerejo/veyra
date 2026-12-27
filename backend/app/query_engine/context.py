@@ -16,9 +16,9 @@ import tempfile
 import threading
 
 from app.database.registry import DatabaseRegistry
-from app.query_engine.naming import ABBREVIATIONS,FUNCTION_WORDS,is_identifier,phrase,singular,tokens,words
+from app.query_engine.naming import ABBREVIATIONS,FUNCTION_WORDS,is_date_name,is_identifier,phrase,singular,tokens,words
 from app.query_engine.planner import MONTHS
-from app.schemas.context import ContextNote,ContextTerm,DatasetContext,Interpretation,ReviewItem
+from app.schemas.context import ContextNote,ContextTerm,DatasetContext,DateChoice,Interpretation,ReviewItem
 
 # Words the planner itself gives meaning to. Renaming one would change what a question asks.
 RESERVED=FUNCTION_WORDS|set(MONTHS)|set('''after or not then than total sum net mean avg median top bottom most least fewest highest lowest largest biggest smallest best worst
@@ -84,6 +84,7 @@ class ContextStore:
             raise ContextConflict('The database structure changed. Reload and review your words before saving.')
         check_terms(update.terms,catalog,adapter)
         check_notes(update.notes,catalog)
+        check_dates(update.dates,catalog,adapter)
         with _lock:
             try:
                 previous=self.load(adapter.path,catalog).version
@@ -91,12 +92,12 @@ class ContextStore:
                 previous=update.version  # Saving a reviewed list replaces an unreadable file.
             if previous!=update.version:
                 raise ContextConflict('Someone else changed this vocabulary. Reload before saving.')
-            saved=DatasetContext(database=name,fingerprint=update.fingerprint,version=previous+1,terms=update.terms,notes=update.notes)
+            saved=DatasetContext(database=name,fingerprint=update.fingerprint,version=previous+1,terms=update.terms,notes=update.notes,dates=update.dates)
             self.folder.mkdir(parents=True,exist_ok=True)
             fd,temporary=tempfile.mkstemp(prefix='.saving-',dir=self.folder)
             try:
                 with os.fdopen(fd,'w',encoding='utf-8') as handle:
-                    handle.write(saved.model_dump_json(indent=2,exclude={'database_notes','review'}))
+                    handle.write(saved.model_dump_json(indent=2,exclude={'database_notes','review','date_choices'}))
                     handle.flush()
                     os.fsync(handle.fileno())
                 os.replace(temporary,file)
@@ -104,6 +105,11 @@ class ContextStore:
                 Path(temporary).unlink(missing_ok=True)
         return saved
 
+
+    def overview(self,adapter,catalog):
+        """Everything Schema Explorer shows, including which tables need a date choice."""
+        context=self.describe(adapter,catalog)
+        return context.model_copy(update={'date_choices':date_choices(adapter,catalog,context)})
 
     def describe(self,adapter,catalog):
         """The saved context plus what the database says about itself and what is still unclear."""
@@ -179,6 +185,57 @@ def unclear_columns(catalog,context):
             elif len(parts)==1 and parts[0] in VAGUE:
                 items.append((2,table.name,column.name,f'"{column.name}" alone does not say what it measures or which values it holds.'))
     return [ReviewItem(table=t,column=c,reason=r) for _,t,c,r in sorted(items,key=lambda i:i[0])]
+
+
+def date_choices(adapter,catalog,context):
+    chosen={d.table:d.column for d in context.dates}
+    found=[]
+    for table in catalog.tables.values():
+        named=[c.name for c in table.columns if is_date_name(c.name)]
+        text=[c.name for c in table.columns if c.name not in named and not is_identifier(c.name)
+              and any(t in c.data_type.casefold() for t in ('char','text','date','time','unknown'))][:40]
+        dated=[]
+        if text:
+            # Names such as session_start hide a date; a few stored values reveal it.
+            with closing(adapter._connect()) as connection:
+                quote=lambda n:'"'+n.replace('"','""')+'"'
+                rows=connection.execute(f"SELECT {','.join(f'SUBSTR({quote(c)},1,40)' for c in text)} FROM {quote(table.name)} LIMIT 50").fetchall()
+            for i,name in enumerate(text):
+                values=[str(r[i]) for r in rows if r[i] is not None]
+                if values and all(re.match(r'\d{4}-\d{2}-\d{2}(?:$|[T ])',v) for v in values):
+                    dated.append(name)
+        columns=[c.name for c in table.columns if c.name in {*named,*dated,chosen.get(table.name)}]
+        if len(columns)>1 or table.name in chosen or columns and not named:
+            found.append(DateChoice(table=table.name,columns=columns))
+    return found
+
+
+def check_dates(dates,catalog,adapter):
+    from app.query_engine.compositional import CoverageError,ref
+    from app.query_engine.temporal import validate_timestamp_column
+    seen=set()
+    for choice in dates:
+        table=catalog.tables.get(choice.table)
+        if table is None or choice.column not in {c.name for c in table.columns}:
+            raise ContextError(f'There is no column {choice.table}.{choice.column}.')
+        if choice.table in seen:
+            raise ContextError(f'{choice.table} has two default dates. Choose one.')
+        seen.add(choice.table)
+        try:
+            validate_timestamp_column(adapter,ref(choice.table,choice.column))
+        except CoverageError as exc:
+            raise ContextError(f'{choice.table}.{choice.column} cannot be the default date. {exc}') from exc
+
+
+def date_readings(composition,catalog):
+    """Report a default date that was applied, as with any other assumed meaning."""
+    from app.query_engine.temporal import temporal_fields
+    readings=[]
+    for field in temporal_fields(composition) if composition else []:
+        rivals=[c for c in catalog.tables[field.table].columns if is_date_name(c.name) and c.name!=field.column]
+        if catalog.date_defaults.get(field.table)==field.column and rivals:
+            readings.append(Interpretation(phrase=f'dates for {field.table}',meaning=f'{field.table}.{field.column}',source='workspace'))
+    return readings
 
 
 def check_notes(notes,catalog):

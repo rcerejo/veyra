@@ -31,6 +31,17 @@ class ReviewItem(BaseModel):
     reason: str
 
 
+class DateDefault(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    table: str = Field(min_length=1, max_length=128)
+    column: str = Field(min_length=1, max_length=128)
+
+
+class DateChoice(BaseModel):
+    table: str
+    columns: list[str]
+
+
 class ContextUpdate(BaseModel):
     model_config = ConfigDict(extra='forbid')
     database: str = Field(min_length=1, max_length=255)
@@ -38,6 +49,7 @@ class ContextUpdate(BaseModel):
     version: int = Field(ge=0)
     terms: list[ContextTerm] = Field(max_length=200)
     notes: list[ContextNote] = Field(default_factory=list, max_length=5000)
+    dates: list[DateDefault] = Field(default_factory=list, max_length=1000)
 
 
 class DatasetContext(BaseModel):
@@ -48,10 +60,13 @@ class DatasetContext(BaseModel):
     stale: bool = False
     terms: list[ContextTerm] = Field(default_factory=list)
     notes: list[ContextNote] = Field(default_factory=list)
+    dates: list[DateDefault] = Field(default_factory=list)
     # Computed on read, never stored: comments written in the database's own definition,
     # and undocumented columns whose names do not explain themselves.
     database_notes: list[ContextNote] = Field(default_factory=list)
     review: list[ReviewItem] = Field(default_factory=list)
+    # Tables where a date question needs a choice, with the columns that hold dates.
+    date_choices: list[DateChoice] = Field(default_factory=list)
 
 
 class Interpretation(BaseModel):

@@ -10,7 +10,7 @@ from app.query_engine.planner import MONTHS
 def timestamp_role(catalog,table,hint=''):
     from app.query_engine.compositional import tokens,ref,CoverageError
     from app.query_engine.relationships import _roots
-    candidates=[c for c in catalog.tables[table].columns if is_date_name(c.name,('date','timestamp','time'))]
+    candidates=[c for c in catalog.tables[table].columns if is_date_name(c.name,('date','timestamp','time')) or c.name==catalog.date_defaults.get(table)]
     meaningful=_roots(tokens(hint))-{'their','its','the','date','timestamp','time','on','at'}
     if meaningful:
         scored=[(len(_roots(tokens(c.name))&meaningful),c) for c in candidates]
@@ -18,8 +18,10 @@ def timestamp_role(catalog,table,hint=''):
         if scored and scored[0][0]>0 and (len(scored)==1 or scored[0][0]>scored[1][0]):
             return ref(table,scored[0][1].name)
         raise CoverageError(f'The timestamp role "{hint}" in {table} is missing or ambiguous; specify its column.')
+    if catalog.date_defaults.get(table):
+        return ref(table,catalog.date_defaults[table])
     if len(candidates)!=1:
-        raise CoverageError(f'{table} needs an explicit timestamp role; found {len(candidates)} candidates.')
+        raise CoverageError(f'{table} has {len(candidates) or "no"} possible timestamps. Name one, or choose a default date in Schema Explorer.')
     return ref(table,candidates[0].name)
 
 

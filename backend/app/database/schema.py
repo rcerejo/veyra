@@ -11,6 +11,8 @@ class SchemaCatalog:
         self.samples = samples or {}
         # Values an analyst tied to one field: casefolded value -> (table, column).
         self.bindings: dict[str, tuple[str, str]] = {}
+        # The date a question means when it does not say: table -> column.
+        self.date_defaults: dict[str, str] = {}
         # Plain-language notes: (table, column or None) -> text.
         self.descriptions: dict[tuple[str, str | None], str] = {}
 
