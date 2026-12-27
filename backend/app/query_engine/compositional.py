@@ -103,11 +103,45 @@ def numeric_fields(catalog,table):
     return [c for c in catalog.tables[table].columns if numeric(c) and not c.primary_key and c.name not in fk and not is_identifier(c.name)]
 
 
-def date_field(catalog,table):
-    fields=[c.name for c in catalog.tables[table].columns if is_date_name(c.name)]
-    if len(fields)!=1:
-        raise CoverageError(f'Choose the date field for {table}; found {len(fields)} possible timestamp roles.')
-    return ref(table,fields[0])
+def date_field(catalog,table,question='',filters=()):
+    """The date a question is about: the one it names, else the workspace default, else ask."""
+    from app.query_engine.temporal import split_window
+    columns=catalog.tables[table].columns
+    fields=[c.name for c in columns if is_date_name(c.name)]
+    default=catalog.date_defaults.get(table)
+    if default and default not in fields:
+        fields.append(default)
+    if len(fields)==1:
+        return ref(table,fields[0])
+    if not fields:
+        raise CoverageError(f'{table} has no column that is clearly a date. Choose its default date in Schema Explorer.')
+    # Words that single out one date: "shipped" for shipped_at, but not "order" in order_date.
+    shared=tokens(table)|set('date time timestamp datetime at on'.split())
+    for column in columns:
+        if column.name not in fields:
+            shared|=tokens(column.name)
+    own={f:tokens(f)-shared-set().union(*[tokens(o) for o in fields if o!=f]) for f in fields}
+    text=question.casefold()
+    asked=tokens(text)
+    named=[f for f in fields if own[f]&asked]
+    # "Paid orders in March" filters on a status; "orders paid in March" names the date.
+    used=set()
+    for f in filters:
+        if f.value is not None:
+            used|=tokens(str(f.value).casefold())
+    before=re.split(r'\s+(?:by|per|each|daily|weekly|monthly|yearly)\b',split_window(text)[0])[0]
+    adjacent=[f for f in named if own[f]&tokens(' '.join(words(before)[-2:]))]
+    unexplained=[f for f in named if not own[f]&asked<=used]
+    if len(adjacent)==1 and set(unexplained)<=set(adjacent):
+        return ref(table,adjacent[0])
+    if len(unexplained)==1 and not adjacent:
+        return ref(table,unexplained[0])
+    if not unexplained and not adjacent and default:
+        return ref(table,default)
+    suggestions=[]
+    if not named and len(before)<len(question):
+        suggestions=[f"{question[:len(before)]} {' '.join(w for w in words(f) if w in own[f])}{question[len(before):]}" for f in fields if own[f]]
+    raise CoverageError(f'{table} has several dates: {", ".join(fields)}. Name one in the question, or choose a default date in Schema Explorer.',suggestions)
 
 
 def literal(value):
@@ -316,11 +350,11 @@ def parent_filters(catalog,base,subject,question,existing):
     return filters
 
 
-def parse_dates(text,catalog,base):
+def parse_dates(text,catalog,base,question='',filters=()):
     # Multiple linked timestamp roles must not be reduced to one month predicate.
     if re.search(r'\bbut\b|\bthen\b',text):
         raise CoverageError('This query needs multiple related date roles; specify or configure their relationship before analysis.')
-    field=date_field(catalog,base)
+    field=date_field(catalog,base,question or text,filters)
     years=re.findall(r'\b(20\d{2})\b',text)
     year=int(years[-1]) if years else date.today().year
     pattern=r'\b('+'|'.join(MONTHS)+r')\s+(\d{1,2})(?!\d)\b'
@@ -496,8 +530,6 @@ def plan_compositional(question,catalog,today=None):
         if periods:
             if plan.measure is None:
                 raise CoverageError('Say what to measure for each period, such as a count or a total.')
-            plan.groupings.insert(0,QueryGrouping(field=date_field(catalog,base),grain=periods[0]))
-            plan.requested_operations.append('calendar_grouping')
         # Distinct entities require a key, not COUNT(*).
         distinct_words=set()
         if re.search(r'\b(distinct|different|unique)\b',text):
@@ -571,9 +603,12 @@ def plan_compositional(question,catalog,today=None):
             plan.filters.append(QueryFilter(field=ref(base,fields[0].name),operator='not_null' if 'nonmissing' in text else 'is_null'))
         if plan.filters:
             plan.requested_operations.append('filters')
+        if periods:
+            plan.groupings.insert(0,QueryGrouping(field=date_field(catalog,base,question,plan.filters),grain=periods[0]))
+            plan.requested_operations.append('calendar_grouping')
         # Detect date requests independently of whether a date column happened to match.
         if re.search(r'\b('+'|'.join(MONTHS)+r')\b|\b20\d{2}-\d{2}-\d{2}\b|\b(?:last|this) (?:week|month|\d+ days)\b',text) or YEAR.search(text):
-            plan.dates=[parse_dates(text,catalog,base)]
+            plan.dates=[parse_dates(text,catalog,base,question,plan.filters)]
             if any(d.start and d.end and d.start>=d.end for d in plan.dates):
                 raise CoverageError('The date window must end after it starts.')
             plan.requested_operations.append('date_window')

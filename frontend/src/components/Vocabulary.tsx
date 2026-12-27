@@ -8,7 +8,7 @@ const field = 'mt-1 w-full rounded-lg border border-white/10 bg-ink px-3 py-2 te
 
 export function Readings({ items }: { items: Interpretation[] }) {
   if (items.length === 0) return null
-  return <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs leading-5 text-slate-300">{items.map(item => <span key={item.phrase + item.meaning}>Read “{item.phrase}” as <span className="font-mono text-accent">{item.meaning}</span> ({item.source === 'workspace' ? 'your definition' : 'common synonym'})</span>)}</p>
+  return <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs leading-5 text-slate-300">{items.map(item => <span key={item.phrase + item.meaning}>{item.phrase.startsWith('dates for ') ? 'Used' : 'Read'} “{item.phrase}” as <span className="font-mono text-accent">{item.meaning}</span> ({item.source === 'workspace' ? 'your definition' : 'common synonym'})</span>)}</p>
 }
 
 function TermForm({ tables, words, busy, action, onSubmit }: { tables: SchemaTable[]; words?: string[]; busy: boolean; action: string; onSubmit: (term: ContextTerm) => Promise<boolean> }) {
@@ -48,7 +48,7 @@ interface PanelProps { tables: SchemaTable[]; context: DatasetContext; busy: boo
 export function VocabularyPanel({ tables, context, busy, onSave, onDraft }: PanelProps) {
   return <section className="mb-6 rounded-2xl border border-white/10 bg-panel p-5"><div className="flex items-center gap-2"><BookOpen size={17} className="text-accent"/><h2 className="font-medium text-slate-100">Your words for this data</h2></div>
     <p className="mt-2 max-w-3xl text-xs leading-5 text-slate-400">Tell Veyra what your team calls things, such as “shoppers” for a customers table or “the States” for country = US. Anyone using this workspace gets the same meanings, and every answer shows which ones it used. The database itself is not changed.</p>
-    {context.stale && <div role="status" className="mt-3 rounded-lg border border-amber-400/20 bg-amber-400/[0.05] p-3 text-xs leading-5 text-amber-200">The database structure changed, so your words and descriptions are paused. Remove any words that no longer fit, then <button type="button" disabled={busy} className="underline" onClick={() => void onSave(context)}>use the rest again</button>.</div>}
+    {context.stale && <div role="status" className="mt-3 rounded-lg border border-amber-400/20 bg-amber-400/[0.05] p-3 text-xs leading-5 text-amber-200">The database structure changed, so your words, descriptions and default dates are paused. Remove any words that no longer fit, then <button type="button" disabled={busy} className="underline" onClick={() => void onSave(context)}>use the rest again</button>.</div>}
     {context.terms.length > 0 && <ul className="mt-3 divide-y divide-white/[0.07]">{context.terms.map((term, index) => <li key={term.phrase} className="flex items-center gap-3 py-2 text-sm"><span className="text-slate-100">{term.phrase}</span><span className="font-mono text-xs text-slate-400">{describeTerm(term)}</span><button type="button" disabled={busy} aria-label={`Remove ${term.phrase}`} className="ml-auto rounded p-1.5 text-slate-400 hover:bg-white/[0.05] hover:text-red-200" onClick={() => { const next = { ...context, terms: context.terms.filter((_, position) => position !== index) }; if (context.stale) onDraft(next); else void onSave(next) }}><Trash2 size={14}/></button></li>)}</ul>}
     {!context.stale && <TermForm tables={tables} busy={busy} action="Add" onSubmit={term => onSave(withTerm(context, term))}/>}
   </section>

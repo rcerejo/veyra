@@ -16,8 +16,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => request<Health>('/api/health'),
   context: () => request<DatasetContext>('/api/context'),
-  saveContext: ({ database, fingerprint, version, terms, notes }: DatasetContext) => request<DatasetContext>('/api/context', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ database, fingerprint, version, terms, notes }),
+  saveContext: ({ database, fingerprint, version, terms, notes, dates }: DatasetContext) => request<DatasetContext>('/api/context', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ database, fingerprint, version, terms, notes, dates }),
   }),
   schema: () => request<SchemaResponse>('/api/schema'),
   activityMetrics: (start?: string, end?: string) => {

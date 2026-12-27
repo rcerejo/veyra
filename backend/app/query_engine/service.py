@@ -11,7 +11,8 @@ from app.core.config import Settings
 from app.database.schema import SchemaCatalog
 from app.database.sqlite import SQLiteAdapter
 from app.database.registry import DatabaseRegistry
-from app.query_engine.context import ContextStore, active_notes, documented_matches, interpret, suggestions, unknown_words
+from app.query_engine.context import ContextStore, active_notes, date_readings, documented_matches, interpret, suggestions, unknown_words
+from app.query_engine.naming import is_date_name
 from app.query_engine.planner import deterministic_sql, plan_question
 from app.query_engine.ranking import tie_note
 from app.query_engine.semantic import _date_column
@@ -36,6 +37,8 @@ class QueryService:
             catalog = SchemaCatalog(self.adapter.discover_schema(), self.adapter.profile_values(sample_limit=50))
             context = self.context.describe(self.adapter, catalog)
             catalog.descriptions = {(n.table, n.column): n.text for n in active_notes(context)}
+            if not context.stale:
+                catalog.date_defaults = {d.table: d.column for d in context.dates}
             return catalog, context
         catalog, context = await run_in_threadpool(discover_catalog)
         # Everything below plans the question in the database's own words.
@@ -52,6 +55,11 @@ class QueryService:
         # Templates already refuse words they do not cover; symbols are not words.
         if re.search(r'[<>=]|!=',asked):
             sql=None
+        # Templates have fixed dates, so they step aside where the workspace chose another.
+        if sql is not None and any(re.search(rf'\b{re.escape(t)}\b', sql) and not re.search(rf'\b{re.escape(c)}\b', sql)
+                and any(is_date_name(o.name) and re.search(rf'\b{re.escape(o.name)}\b', sql) for o in catalog.tables[t].columns)
+                for t, c in catalog.date_defaults.items()):
+            sql = None
         if sql is not None:
             try:
                 validate_sql(sql,catalog)
@@ -119,6 +127,7 @@ class QueryService:
                 )
         duration = (time.perf_counter() - started) * 1000
         explanation = f"Returned {len(rows)} row{'s' if len(rows) != 1 else ''} from a validated, read-only query."
+        interpretations = [*interpretations, *date_readings(plan.composition, catalog)]
         if plan.composition and plan.composition.ranking:
             explanation = ' '.join(filter(None, [explanation, await run_in_threadpool(tie_note, plan.composition, self.adapter, rows, columns)]))
         return QueryResponse(

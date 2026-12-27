@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Download, FileText, Upload } from 'lucide-react'
+import { CalendarDays, Download, FileText, Upload } from 'lucide-react'
 import type { DatasetContext, SchemaTable } from '../types/api'
 import { MAX_FILE_BYTES, documentationTemplate, mergeDocumentation, withNote } from './documentationFile'
 
@@ -17,6 +17,16 @@ export function Description({ context, table, column, busy, onSave }: { context:
     <input autoFocus aria-label={`Description for ${name}`} maxLength={500} placeholder={column ? 'What it means, its unit, what the values stand for' : 'What one row represents'} className="min-w-0 flex-1 basis-48 rounded-lg border border-white/10 bg-ink px-3 py-1.5 text-xs text-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" value={draft} onChange={event => setDraft(event.target.value)}/>
     <button type="submit" disabled={busy} className="rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-ink disabled:opacity-40">Save</button><button type="button" className="px-2 text-xs text-slate-400" onClick={() => setDraft(null)}>Cancel</button>
   </form>
+}
+
+export function DateDefaults({ context, busy, onSave }: { context: DatasetContext; busy: boolean; onSave: Save }) {
+  if (context.date_choices.length === 0) return null
+  return <section className="mb-6 rounded-2xl border border-white/10 bg-panel p-5">
+    <div className="flex items-center gap-2"><CalendarDays size={17} className="text-accent"/><h2 className="font-medium text-slate-100">Default dates</h2></div>
+    <p className="mt-2 max-w-3xl text-xs leading-5 text-slate-400">Choose which date a question such as “orders in March” means. A date named in the question, such as “shipped in March”, is always used instead.</p>
+    <div className="mt-4 grid gap-3 sm:grid-cols-2">{context.date_choices.map(({ table, columns }) => <label key={table} className="block text-xs text-slate-400"><span className="font-mono text-slate-200">{table}</span>
+      <select disabled={busy || context.stale} className="mt-1 w-full rounded-lg border border-white/10 bg-ink px-3 py-2 text-sm text-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40" value={context.dates.find(item => item.table === table)?.column ?? ''} onChange={event => { const column = event.target.value; void onSave({ ...context, dates: [...context.dates.filter(item => item.table !== table), ...(column ? [{ table, column }] : [])] }) }}><option value="">Ask me each time</option>{columns.map(column => <option key={column} value={column}>{column}</option>)}</select></label>)}</div>
+  </section>
 }
 
 export function DocumentationPanel({ tables, context, busy, onSave }: { tables: SchemaTable[]; context: DatasetContext; busy: boolean; onSave: Save }) {

@@ -21,6 +21,10 @@ Tables and columns can carry plain-language descriptions, stored with the vocabu
 - Undocumented columns with coded names, single vague names such as `status`, or undeclared links to another table are listed for review. The list checks names only; it does not judge data.
 - Descriptions are included in prompts to the configured model as untrusted data.
 
+## Implemented: default dates
+
+A table with several dates can have one default, chosen in Schema Explorer and stored, versioned and paused like the vocabulary. The date is resolved in this order: the one the question names ("shipped in March"), then the workspace default, then a clarification offering a question per date. A word already used as a filter ("paid orders in March") does not name a date unless it sits next to the period. Naming two dates asks. An applied default is reported with the answer, and a column whose stored values are not ISO dates cannot be a default. The choice applies to Ask Veyra, including its built-in templates, not to the fixed metrics on Product Analytics.
+
 ## Current behavior
 
 `ActivityMetricService` declares canonical required fields in `ACTIVITY_DEFINITIONS` and checks them before calculation. Retention directly requires users.user_id/signup_date and events.user_id/event_timestamp. Funnels require the canonical events table and an explicitly supplied step list/window. Experimentation requires experiments, experiment_assignments and events, with an optional compatible sessions table. Growth and prediction also use canonical product fields. These checks are safety contracts, not a semantic mapping system.
