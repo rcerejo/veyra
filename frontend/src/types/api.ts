@@ -47,7 +47,7 @@ export interface CompositionalPlan {
   entity: string
   measure: { function: 'count' | 'sum' | 'average'; field: PlanField | null; distinct: boolean } | null
   filters: { field: PlanField; operator: string; value: string | number | null }[]
-  groupings: { field: PlanField; grain: 'day' | 'week' | null }[]
+  groupings: { field: PlanField; grain: 'day' | 'week' | 'month' | 'year' | null }[]
   dates: { field: PlanField; start: string | null; end: string | null; start_inclusive?: boolean; end_inclusive?: boolean; normalized?: boolean; resolution?: string | null }[]
   joins: { left_table: string; right_table: string; equalities: [PlanField, PlanField][]; constraint_id: number }[]
   existence?: { entity: string; correlations: [PlanField, PlanField][]; joins: CompositionalPlan['joins']; filters: CompositionalPlan['filters']; negated: boolean; dates?: CompositionalPlan['dates']; timestamps?: { left: PlanField; right: PlanField; operator: string; null_policy: 'exclude_missing_anchors' }[] }[]

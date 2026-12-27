@@ -21,13 +21,13 @@ from app.query_engine.planner import MONTHS
 from app.schemas.context import DatasetContext,Interpretation
 
 # Words the planner itself gives meaning to. Renaming one would change what a question asks.
-RESERVED=FUNCTION_WORDS|set(MONTHS)|set('''after or not then than total sum net mean avg median top most least highest lowest
+RESERVED=FUNCTION_WORDS|set(MONTHS)|set('''after or not then than total sum net mean avg median top bottom most least fewest highest lowest largest biggest smallest best worst
     last this next before since between during through daily weekly monthly yearly day week month year today yesterday
     distinct unique different missing null equals where whose having without except excluding only first limit
     retention churn conversion funnel activation ratio fraction percent rate list show give tell compare'''.split())
 PROSE=RESERVED|set('''what which who when why how was were did does do have has had been being there their its these those
     please can could would should you your our want need see find display break down each every much many
-    exist existing row record data instance amount all make made come came get got us'''.split())
+    exist existing row record data instance amount all common popular ranked make made makes come came bring brings brought get got us'''.split())
 # Everyday names for the same kind of thing. Used only when a word is absent from the
 # schema and exactly one table answers to a sibling; the reading is always reported.
 SYNONYMS=[{'customer','client'},{'order','purchase'},{'product','item'},{'employee','staff','worker'},
@@ -234,9 +234,9 @@ def unknown_words(question,catalog):
                               if len(w)>2 and singular(w.casefold()) not in known and w.casefold() not in known))[:5]
 
 
-def suggestions(question,catalog,plans):
+def suggestions(question,catalog,plans,first=()):
     """Offer only questions this planner can actually answer on this database."""
-    options=[]
+    options=list(first)
     names=sorted({w for t in catalog.tables.values() for w in [*words(t.name),*[w for c in t.columns for w in words(c.name)]] if len(w)>3})
     corrected=question
     for word in unknown_words(question,catalog):

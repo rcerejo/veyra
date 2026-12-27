@@ -37,10 +37,13 @@ export function AskVeyra({ onNavigate }: { onNavigate: (page: string) => void })
 
   const chart = useMemo(() => {
     if (!result || result.rows.length < 2 || result.columns.length < 2) return null
-    const [dimension, measure] = result.columns
+    const composition = result.plan.composition
+    if (composition && !composition.measure) return null // Rows of a table: a second column is often an ID, not a measure.
+    const measure = result.columns[result.columns.length - 1]
+    const dimensions = result.columns.slice(0, -1)
     if (!result.rows.every(row => typeof row[measure] === 'number')) return null
     return { backgroundColor: 'transparent', grid: { left: 42, right: 16, top: 16, bottom: 52 },
-      xAxis: { type: 'category', data: result.rows.map(row => String(row[dimension])), axisLabel: { color: '#94a3b8', rotate: result.rows.length > 10 ? 35 : 0 }, axisLine: { lineStyle: { color: '#334155' } } },
+      xAxis: { type: 'category', data: result.rows.map(row => dimensions.map(name => String(row[name])).join(' · ')), axisLabel: { color: '#94a3b8', rotate: result.rows.length > 10 ? 35 : 0 }, axisLine: { lineStyle: { color: '#334155' } } },
       yAxis: { type: 'value', axisLabel: { color: '#94a3b8' }, splitLine: { lineStyle: { color: '#ffffff0b' } } },
       tooltip: { trigger: 'axis' }, series: [{ type: 'bar', data: result.rows.map(row => row[measure]), itemStyle: { color: '#8EA8FF', borderRadius: [5,5,0,0] } }] }
   }, [result])

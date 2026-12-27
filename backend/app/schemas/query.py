@@ -30,7 +30,7 @@ class QueryFilter(BaseModel):
 
 class QueryGrouping(BaseModel):
     field: ColumnRef
-    grain: Literal['day', 'week'] | None = None
+    grain: Literal['day', 'week', 'month', 'year'] | None = None
 
 
 class QueryActivity(BaseModel):

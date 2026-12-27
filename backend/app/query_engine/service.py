@@ -13,6 +13,7 @@ from app.database.sqlite import SQLiteAdapter
 from app.database.registry import DatabaseRegistry
 from app.query_engine.context import ContextStore, interpret, suggestions, unknown_words
 from app.query_engine.planner import deterministic_sql, plan_question
+from app.query_engine.ranking import tie_note
 from app.query_engine.semantic import _date_column
 from app.query_engine.compositional import plan_compositional, validate_coverage, CoverageError
 from app.query_engine.temporal import temporal_fields,validate_timestamp_column
@@ -37,11 +38,11 @@ class QueryService:
         catalog, context = await run_in_threadpool(discover_catalog)
         # Everything below plans the question in the database's own words.
         asked, interpretations = interpret(request.question, catalog, context)
-        def clarify(message, suggest=False):
+        def clarify(message, suggest=False, first=()):
             plans = lambda option: plan_compositional(option, catalog).sql is not None
             return ClarificationResponse(question=request.question, message=message, interpretations=interpretations,
                 unknown_words=unknown_words(asked, catalog),
-                suggestions=suggestions(asked, catalog, plans) if suggest else [])
+                suggestions=suggestions(asked, catalog, plans, first) if suggest else [])
         sql = deterministic_sql(asked)
         # Templates already refuse words they do not cover; symbols are not words.
         if re.search(r'[<>=]|!=',asked):
@@ -61,7 +62,7 @@ class QueryService:
             sql = semantic.sql
             source = "semantic"
             if sql is None and semantic.clarification:
-                return await run_in_threadpool(clarify, semantic.clarification, True)
+                return await run_in_threadpool(clarify, semantic.clarification, True, semantic.suggestions)
             if sql is not None and plan.composition and temporal_fields(plan.composition):
                 try:
                     for field in temporal_fields(plan.composition):
@@ -113,6 +114,8 @@ class QueryService:
                 )
         duration = (time.perf_counter() - started) * 1000
         explanation = f"Returned {len(rows)} row{'s' if len(rows) != 1 else ''} from a validated, read-only query."
+        if plan.composition and plan.composition.ranking:
+            explanation = ' '.join(filter(None, [explanation, await run_in_threadpool(tie_note, plan.composition, self.adapter, rows, columns)]))
         return QueryResponse(
             question=request.question, plan=plan, sql=validated, columns=columns, rows=rows,
             metadata=QueryMetadata(source=source, duration_ms=round(duration, 2), row_count=len(rows), truncated=truncated,

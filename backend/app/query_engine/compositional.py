@@ -15,7 +15,16 @@ from app.schemas.query import (ColumnRef, CompositionalQuery, QueryDateConstrain
 
 
 class CoverageError(ValueError):
-    pass
+    def __init__(self,message,suggestions=()):
+        super().__init__(message)
+        self.suggestions=tuple(suggestions)
+
+
+# Calendar buckets of stored ISO timestamps, in UTC. Weeks start on Monday.
+GRAINS={'day':"DATE({0})",'week':"DATE({0}, 'weekday 0', '-6 days')",'month':"STRFTIME('%Y-%m', {0})",'year':"STRFTIME('%Y', {0})"}
+YEAR=re.compile(r'\b(?:in|during)\s+20\d{2}\b(?!-)')
+CALENDAR={'day':r'daily|each day|(?:per|by) (?:day|date)','week':'weekly|each week|(?:per|by) week',
+    'month':'monthly|each month|(?:per|by) month','year':'yearly|annually|annual|each year|(?:per|by) year'}
 
 
 def ref(table,column):
@@ -146,10 +155,8 @@ def compile_query(plan):
     selected=[]
     for i,g in enumerate(plan.groupings):
         expression=field_sql(g.field)
-        if g.grain=='day':
-            expression=f'DATE({expression})'
-        elif g.grain=='week':
-            expression=f"DATE({expression}, 'weekday 0', '-6 days')"
+        if g.grain:
+            expression=GRAINS[g.grain].format(expression)
         selected.append(f'{expression} AS '+_quote('dimension' if i==0 else f'dimension_{i+1}'))
     if plan.measure:
         m=plan.measure
@@ -196,7 +203,13 @@ def compile_query(plan):
     if plan.groupings:
         sql+=' GROUP BY '+', '.join(str(i+1) for i in range(len(plan.groupings)))
     if plan.ranking:
-        sql+=' ORDER BY '+', '.join((field_sql(r.field) if r.field else str(len(selected)))+(' DESC' if r.descending else ' ASC') for r in plan.ranking)
+        # A ranked grouping is addressed by position, so a calendar bucket orders as displayed.
+        positions={(g.field.table,g.field.column):str(i+1) for i,g in enumerate(plan.groupings)}
+        def target(field):
+            return str(len(selected)) if field is None else positions.get((field.table,field.column)) or field_sql(field)
+        sql+=' ORDER BY '+', '.join(target(r.field)+(' DESC' if r.descending else ' ASC') for r in plan.ranking)
+    elif plan.groupings and plan.groupings[0].grain:
+        sql+=' ORDER BY '+', '.join(str(i+1) for i in range(len(plan.groupings)))  # Time reads in order.
     elif plan.groupings:
         sql+=' ORDER BY '+str(len(selected))+' DESC'
     elif not plan.measure:
@@ -332,6 +345,8 @@ def parse_dates(text,catalog,base):
         return QueryDateConstraint(field=field,start=days[0].isoformat(),end=days[1].isoformat())
     if len(re.findall(r'\b(?:'+'|'.join(MONTHS)+r')\b',text))>1:
         raise CoverageError('Name one month, or give both dates of the window; a second month will not be dropped.')
+    if YEAR.search(text) and not re.search(r'\b(?:'+'|'.join(MONTHS)+r')\b',text) and len(set(years))==1:
+        return QueryDateConstraint(field=field,start=f'{year}-01-01',end=f'{year+1}-01-01')
     window=_time_window(text)
     if window:
         return QueryDateConstraint(field=field,start=window[0],end=window[1])
@@ -345,6 +360,12 @@ def plan_compositional(question,catalog,today=None):
     text=question.casefold()
     plan=None
     try:
+        from app.query_engine.ranking import ADDITIVE,is_ranking,partial_columns,plan_ranking
+        if is_ranking(text):
+            ranked=plan_ranking(question,catalog,lambda inner:plan_compositional(inner,catalog,today=today))
+            sql=compile_query(ranked.composition)
+            validate_coverage(ranked.composition,sql)
+            return SemanticResult(plan=ranked,sql=sql)
         from app.query_engine.activity_planner import plan_activity
         activity=plan_activity(text,catalog,today=today,original=question)
         if activity is not None:
@@ -367,7 +388,7 @@ def plan_compositional(question,catalog,today=None):
         if re.search(r'\b(then|fraction|ratio|without|having)\b|\bwith no\b|\bwho are not\b|\bmore than (?:one|two)\b|\bat least (?:two|three)\b',text):
             raise CoverageError('This request needs an ordered, ratio, or related-record condition that this planner version cannot compile safely. Specify the relationship/steps and denominator; it will not be replaced by a simple count.')
         grouping_match=re.search(r'\b(?:by|per|in each)\s+(.+?)(?:\s+(?:in|from|during|where|for)\b|$)',text)
-        if len(re.findall(r'\b(?:by|per|in each)\s+(?!day\b)',text))>1:
+        if len(re.findall(r'\b(?:by|per|in each)\s+(?!(?:day|date|week|month|year)s?\b(?!\s+(?:and|,)))',text))>1:
             raise CoverageError('Two groupings or denominators were requested (for example "per user by country"). Ask for one, or list the groupings together as "by A and B".')
         grouping_text=(re.split(r',?\s+(?:including|counting|deduplicating|not|breaking|allowing)\b',grouping_match[1],maxsplit=1)[0] if grouping_match else '')
         subject=text[:grouping_match.start()] if grouping_match else text
@@ -379,12 +400,29 @@ def plan_compositional(question,catalog,today=None):
         average=bool(re.search(r'\b(average|avg|mean)\b',text))
         summing=bool(re.search(r'\b(total|sum|net|how much)\b',text))
         counting=bool(re.search(r'\b(how many|counts?|number of)\b',text))
+        if average and (counting or re.search(r'\b(total|sum|how much)\b',text)):
+            raise CoverageError('An average combined with a count or total needs a definition: say the average of which field, or ask for one measure.')
         metric_candidates=[]
         for table in catalog.tables:
             for c in numeric_fields(catalog,table):
                 overlap=len((tokens(c.name)-{'id','key'})&tokens(subject))
                 if overlap:
                     metric_candidates.append((overlap+scores[table]/100,table,c.name))
+        # A second measure must not vanish behind the first.
+        if re.search(r'\band\b|,|&|\bvs\b|\bversus\b',subject):
+            named=[m for m in re.split(r'\band\b|,|&|\bvs\b|\bversus\b',subject)
+                   if re.search(r'\b(?:average|avg|mean|total|sum|net|how much|how many|counts?|number of)\b',m)
+                   or (average or summing or counting) and any((tokens(c.name)-{'id','key'})&tokens(m) for t in catalog.tables for c in numeric_fields(catalog,t))
+                   or (average or summing) and any(tokens(t)==tokens(m) for t in catalog.tables)]
+            if len(named)>1 and not re.search(r'\b(?:at least|at most|over|under|than|between|after|before|from)\b',subject):
+                raise CoverageError('Two measures were requested. Ask for one at a time; the second will not be dropped.')
+        periodic=any(re.search(rf'\b(?:{pattern})\b',text) for pattern in CALENDAR.values())
+        if not (average or summing or counting) and (periodic or grouping_match):
+            # "Weekly revenue" is a total; "weekly orders" is a count of orders.
+            if any(tokens(c)&tokens(subject)&ADDITIVE for _,_,c in metric_candidates):
+                summing=True
+            elif periodic and not metric_candidates:
+                counting=True
         if (average or summing) and metric_candidates:
             metric_candidates.sort(reverse=True)
             if len(metric_candidates)>1 and metric_candidates[0][0]==metric_candidates[1][0]:
@@ -413,10 +451,12 @@ def plan_compositional(question,catalog,today=None):
             plan.measure=QueryMeasure(function='average' if average else 'sum',field=ref(base,measure_column))
         if plan.measure:
             plan.requested_operations.append('measure')
+        periods=[]
         # Group dimensions are individually grounded, not collapsed to one lexical match.
         if grouping_match:
             for phrase in re.split(r'\s+and\s+|,',grouping_text):
-                if phrase.strip()=='day':
+                if (period:=phrase.strip().removesuffix('s')) in GRAINS or period=='date' and not any(c.name.casefold()=='date' for c in catalog.tables[base].columns):
+                    periods.append('day' if period=='date' else period)
                     continue
                 candidates=[]
                 pt=tokens(phrase)
@@ -427,6 +467,14 @@ def plan_compositional(question,catalog,today=None):
                             identifier=c.primary_key or is_identifier(c.name)
                             score=len(ct)*10+len(tokens(table.name)&pt)*3+(1 if table.name==base else 0)+(0 if identifier else 5)
                             candidates.append((score,table.name,c.name))
+                if not candidates:
+                    # "By customer" where the customer table's key is just "id".
+                    for table in catalog.tables.values():
+                        keys=[c.name for c in table.columns if c.primary_key]
+                        if tokens(table.name)==pt and len(keys)==1:
+                            candidates.append((0,table.name,keys[0]))
+                if not candidates:
+                    candidates=[(0,t,c) for t,c in partial_columns(phrase,catalog)]
                 candidates.sort(reverse=True)
                 if not candidates or (len(candidates)>1 and candidates[0][0]==candidates[1][0]):
                     raise CoverageError(f'The grouping "{phrase}" is missing or ambiguous; specify table.column and its relationship role.')
@@ -439,11 +487,17 @@ def plan_compositional(question,catalog,today=None):
                     plan.measure=QueryMeasure(function='count')
                 else:
                     raise CoverageError('Specify whether to count rows or aggregate a numeric field for this grouping.')
-        if re.search(r'\b(daily|each day|per day)\b',text):
-            plan.groupings.append(QueryGrouping(field=date_field(catalog,base),grain='day'))
-            plan.requested_operations.append('daily_grouping')
-        if re.search(r'\b(weekly|monthly|each week|each month)\b',text):
-            raise CoverageError('Weekly/monthly grouping needs an explicit calendar definition; this increment supports daily grouping only.')
+        for grain,pattern in CALENDAR.items():
+            if re.search(rf'\b(?:{pattern})\b',text):
+                periods.append(grain)
+        periods=list(dict.fromkeys(periods))
+        if len(periods)>1:
+            raise CoverageError('Choose one calendar period: day, week, month or year.')
+        if periods:
+            if plan.measure is None:
+                raise CoverageError('Say what to measure for each period, such as a count or a total.')
+            plan.groupings.insert(0,QueryGrouping(field=date_field(catalog,base),grain=periods[0]))
+            plan.requested_operations.append('calendar_grouping')
         # Distinct entities require a key, not COUNT(*).
         distinct_words=set()
         if re.search(r'\b(distinct|different|unique)\b',text):
@@ -518,7 +572,7 @@ def plan_compositional(question,catalog,today=None):
         if plan.filters:
             plan.requested_operations.append('filters')
         # Detect date requests independently of whether a date column happened to match.
-        if re.search(r'\b('+'|'.join(MONTHS)+r')\b|\b20\d{2}-\d{2}-\d{2}\b|\b(?:last|this) (?:week|month|\d+ days)\b',text):
+        if re.search(r'\b('+'|'.join(MONTHS)+r')\b|\b20\d{2}-\d{2}-\d{2}\b|\b(?:last|this) (?:week|month|\d+ days)\b',text) or YEAR.search(text):
             plan.dates=[parse_dates(text,catalog,base)]
             if any(d.start and d.end and d.start>=d.end for d in plan.dates):
                 raise CoverageError('The date window must end after it starts.')
@@ -558,7 +612,7 @@ def plan_compositional(question,catalog,today=None):
         # Account for leftover content words rather than accepting an unknown adjective
         # as permission to return every row. This is bounded grammar coverage, not a
         # claim of complete natural-language understanding.
-        grammar=tokens('show list give me all records rows data instances how many are there exist count number of total sum net average mean avg what was were much nonmissing missing null negative distinct unique different in on from during for between to through inclusive before after or and at least most greater less than over under heavier whose where is equals of the a an each day daily grouped including states with please break down amounts relationships ledger limit first only come came made did do we')
+        grammar=tokens('show list give me all records rows data instances how many are there exist count number of total sum net average mean avg what was were much nonmissing missing null negative distinct unique different in on from during for between to through inclusive before after or and at least most greater less than over under heavier whose where is equals of the a an each day daily week weekly month monthly year yearly annual annually grouped including states with please break down amounts relationships ledger limit first only come came made did do we')
         known=set(grammar)|set(MONTHS)|equality_words|distinct_words|tokens(' '.join(str(f.value).casefold() for f in plan.filters if f.value is not None))
         measured={base,*[g.field.table for g in plan.groupings]}
         for table in connected:
@@ -573,7 +627,7 @@ def plan_compositional(question,catalog,today=None):
         # Conditions may also follow the grouping ("by country excluding US"). Column
         # names there are only grounded as the groupings actually compiled.
         if grouping_match:
-            tail_known=set(grammar)|set(MONTHS)|tokens('by per each and week month last this')|tokens(' '.join(str(f.value).casefold() for f in plan.filters if f.value is not None))
+            tail_known=set(grammar)|set(MONTHS)|tokens('by per each and day date week month year last this')|tokens(' '.join(str(f.value).casefold() for f in plan.filters if f.value is not None))
             tail_known|=equality_words|distinct_words
             for g in plan.groupings:
                 tail_known|=tokens(g.field.column)|tokens(g.field.table)
@@ -602,4 +656,4 @@ def plan_compositional(question,catalog,today=None):
     except (CoverageError,ValueError) as exc:
         if plan is not None:
             plan.unresolved_operations.append(str(exc))
-        return SemanticResult(plan=QueryPlan(intent='unknown',composition=plan),clarification=str(exc))
+        return SemanticResult(plan=QueryPlan(intent='unknown',composition=plan),clarification=str(exc),suggestions=getattr(exc,'suggestions',()))
