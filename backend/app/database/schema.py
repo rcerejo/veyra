@@ -9,6 +9,10 @@ class SchemaCatalog:
     def __init__(self, tables: tuple[TableInfo, ...], samples: dict[str, dict[str, list]] | None = None) -> None:
         self.tables = {table.name: table for table in tables}
         self.samples = samples or {}
+        # Values an analyst tied to one field: casefolded value -> (table, column).
+        self.bindings: dict[str, tuple[str, str]] = {}
+        # Plain-language notes: (table, column or None) -> text.
+        self.descriptions: dict[tuple[str, str | None], str] = {}
 
     def as_dict(self) -> dict:
         return {
@@ -33,8 +37,11 @@ class SchemaCatalog:
             columns = ", ".join(f"{c.name} {c.data_type}{' PRIMARY KEY' if c.primary_key else ''}" for c in table.columns)
             lines.append(f"{table.name}({columns})")
             lines.extend(f"FK {table.name}.{fk.column} -> {fk.target_table}.{fk.target_column}" for fk in table.foreign_keys)
+            for (described, column), text in self.descriptions.items():
+                if described == table.name:
+                    lines.append(f"NOTE {described}{'.' + column if column else ''}: {' '.join(text.split())}")
             for column, values in self.samples.get(table.name, {}).items():
-                rendered = ", ".join(repr(value) for value in values)
+                rendered = ", ".join(repr(value) for value in values[:8])
                 lines.append(f"VALUES {table.name}.{column}: {rendered}")
         return "\n".join(lines)
 

@@ -47,7 +47,7 @@ export interface CompositionalPlan {
   entity: string
   measure: { function: 'count' | 'sum' | 'average'; field: PlanField | null; distinct: boolean } | null
   filters: { field: PlanField; operator: string; value: string | number | null }[]
-  groupings: { field: PlanField; grain: 'day' | 'week' | null }[]
+  groupings: { field: PlanField; grain: 'day' | 'week' | 'month' | 'year' | null }[]
   dates: { field: PlanField; start: string | null; end: string | null; start_inclusive?: boolean; end_inclusive?: boolean; normalized?: boolean; resolution?: string | null }[]
   joins: { left_table: string; right_table: string; equalities: [PlanField, PlanField][]; constraint_id: number }[]
   existence?: { entity: string; correlations: [PlanField, PlanField][]; joins: CompositionalPlan['joins']; filters: CompositionalPlan['filters']; negated: boolean; dates?: CompositionalPlan['dates']; timestamps?: { left: PlanField; right: PlanField; operator: string; null_policy: 'exclude_missing_anchors' }[] }[]
@@ -67,13 +67,21 @@ export interface QueryResult {
   rows: Record<string, unknown>[]
   metadata: { source: 'deterministic' | 'semantic' | 'ollama'; duration_ms: number; row_count: number; truncated: boolean; model: string | null; correction_attempts: number }
   explanation: string
+  interpretations: Interpretation[]
 }
+
+export interface Interpretation { phrase: string; meaning: string; source: 'workspace' | 'built_in' }
+export interface ContextTerm { phrase: string; table: string; column: string | null; value: string | null }
+export interface ContextNote { table: string; column: string | null; text: string }
+export interface DatasetContext { database: string; fingerprint: string; version: number; stale: boolean; terms: ContextTerm[]; notes: ContextNote[]; database_notes: ContextNote[]; review: { table: string; column: string; reason: string }[] }
 
 export interface Clarification {
   status: 'clarification_required'
   question: string
   message: string
   suggestions: string[]
+  interpretations: Interpretation[]
+  unknown_words: string[]
 }
 
 export interface ActivityPoint { period: string; active_users: number }

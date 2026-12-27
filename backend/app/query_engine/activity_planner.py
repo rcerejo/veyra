@@ -1,10 +1,11 @@
 """Distinct observed-entity counts with explicit fact evidence, not registered totals."""
 import re
 
+from app.query_engine.naming import named_values
 from app.schemas.query import CompositionalQuery,QueryActivity,QueryFilter,QueryGrouping,QueryJoin,QueryMeasure
 
 
-def plan_activity(text,catalog,today=None):
+def plan_activity(text,catalog,today=None,original=None):
     from app.query_engine.compositional import tokens,ref,CoverageError
     from app.query_engine.relationships import _roots
     from app.query_engine.temporal import split_window,calendar_window,timestamp_role
@@ -31,9 +32,9 @@ def plan_activity(text,catalog,today=None):
         if explicit_fact and source!=explicit_fact:
             continue
         value_filters=[]
-        for column,values in catalog.samples.get(source,{}).items():
-            matches=[v for v in values if re.search(r'(?<!\w)'+re.escape(str(v).lower())+r'(?!\w)',body)
-                     and (str(v).lower()!='active' or tokens(column)<=tokens(body))]
+        for column in catalog.samples.get(source,{}):
+            matches=[v for v in named_values(catalog,source,column,body,original)
+                     if (str(v).lower()!='active' or tokens(column)<=tokens(body))]
             if len(matches)>1:
                 raise CoverageError('Specify a supported single event/category value for the distinct activity count.')
             if matches:
@@ -94,7 +95,7 @@ def plan_activity(text,catalog,today=None):
     for table in {source,target,*[j.right_table for j in joins]}:
         known|=_roots(tokens(table))
     known|=_roots(tokens(identity.column))
-    known|=_roots(tokens(' '.join(str(f.value) for f in filters)))
+    known|=_roots(tokens(' '.join(str(f.value) for f in filters).casefold()))
     residual=_roots(tokens(body))-known
     residual={w for w in residual if not _roots({w})&known}
     if residual:

@@ -59,6 +59,8 @@ def development(tmp_path):
     ('Count invoices by organization plan',[['free',2],['team',1]]),
     ('Show enrollments joined in March 2026',[[1,1,'2026-03-01','active'],[2,1,'2026-03-15','cancelled']]),
     ('Count parcels on or after March 10 and before March 20, 2026',[[1]]),
+    ('Top three parcels by weight',[[2,2,1,'2026-03-20',500],[1,1,2,'2026-03-10',100]]),
+    ('Count invoices in 2026',[[3]]),
     ('Daily count of invoices', [['2026-03-01',1],['2026-03-02',1],['2026-03-03',1]]),
 ])
 def test_development_operations_compile_and_execute(development,question,expected):
@@ -81,10 +83,10 @@ def test_development_operations_compile_and_execute(development,question,expecte
     'Count invoices by nonsense',
     'List completions where score > 50 OR score < 10',
     'Count courses by enrollment state',  # reverse one-to-many would change fact grain
-    'Top three parcels by weight',
+    'Top three parcels by weight and zone',
     'List 0 invoices',
     'List 9000 invoices',
-    'List invoices in 2026',
+    'List invoices for 2026',
     'Count parcels from March 20 through March 10, 2026',
 ])
 def test_unresolved_requests_are_not_simplified(development,question):

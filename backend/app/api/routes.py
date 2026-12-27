@@ -13,6 +13,8 @@ from app.database.registry import DatabaseRegistry, DatabaseRegistryError, MAX_D
 from app.metrics.activity import ACTIVITY_DEFINITIONS, ActivityMetricService, MetricSchemaError
 from app.query_engine.service import QueryService
 from app.query_engine.validator import UnsafeQueryError
+from app.query_engine.context import ContextConflict, ContextError, ContextStore
+from app.schemas.context import ContextUpdate, DatasetContext
 from app.schemas.query import ClarificationResponse, QueryRequest, QueryResponse
 from app.schemas.database import CombineDatabases, DatabaseInfo, DatabaseList, DatabaseSelection
 from app.database.combine import DatabaseCombiner
@@ -123,10 +125,38 @@ def schema(settings: Settings = Depends(get_settings)) -> dict:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
+@router.get("/context", response_model=DatasetContext)
+def read_context(settings: Settings = Depends(get_settings)) -> DatasetContext:
+    try:
+        adapter = _active_adapter(settings)
+        return ContextStore(settings.database_path).describe(adapter, SchemaCatalog(adapter.discover_schema()))
+    except ContextError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@router.post("/context", response_model=DatasetContext)
+def save_context(update: ContextUpdate, settings: Settings = Depends(get_settings)) -> DatasetContext:
+    try:
+        adapter = _active_adapter(settings)
+        store, catalog = ContextStore(settings.database_path), SchemaCatalog(adapter.discover_schema())
+        store.save(adapter, catalog, update)
+        return store.describe(adapter, catalog)
+    except ContextConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ContextError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
 @router.post("/query", response_model=QueryResponse | ClarificationResponse)
 async def query(request: QueryRequest, settings: Settings = Depends(get_settings)) -> QueryResponse | ClarificationResponse:
     try:
         return await QueryService(settings).ask(request)
+    except ContextError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except FileNotFoundError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except UnsafeQueryError as exc:
@@ -202,6 +232,9 @@ async def upload_database(
     filename: str = Query(min_length=1, max_length=255),
     settings: Settings = Depends(get_settings),
 ) -> DatabaseInfo:
+    # A web page can only send this type cross-site after a CORS preflight, which we refuse.
+    if request.headers.get("content-type", "").split(";")[0].strip().casefold() != "application/octet-stream":
+        raise HTTPException(status_code=415, detail="Upload the database as application/octet-stream")
     content_length = request.headers.get("content-length")
     if content_length:
         try:
@@ -219,11 +252,8 @@ async def upload_database(
         content.extend(chunk)
     registry = DatabaseRegistry(settings.database_path)
     try:
-        def register_upload():
-            path = registry.upload(filename, content)
-            return registry.activate(path.relative_to(registry.root).as_posix())
-        active = await run_in_threadpool(register_upload)
+        # Uploading never changes the shared active database; connecting is a separate step.
+        path = await run_in_threadpool(registry.upload, filename, content)
     except DatabaseRegistryError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return DatabaseInfo(name=active.relative_to(registry.root).as_posix(), size_bytes=active.stat().st_size, active=True)
-
+    return DatabaseInfo(name=path.relative_to(registry.root).as_posix(), size_bytes=path.stat().st_size, active=False)

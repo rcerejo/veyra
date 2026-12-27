@@ -69,7 +69,7 @@ def test_upload_rejects_header_only_file_and_cleans_partial_file(database):
 
 def test_streamed_upload_is_bounded_without_content_length(client,monkeypatch,database):
     monkeypatch.setattr('app.api.routes.MAX_DATABASE_BYTES',32)
-    response=client.post('/api/databases/upload?filename=large.db',content=iter([b'a'*20,b'b'*20]))
+    response=client.post('/api/databases/upload?filename=large.db',content=iter([b'a'*20,b'b'*20]),headers={'content-type':'application/octet-stream'})
     assert response.status_code==413
     assert not (database.parent/'uploads'/'large.db').exists()
 
@@ -123,3 +123,36 @@ def test_concurrency_limit_rejects_excess_work_and_recovers(monkeypatch):
         asyncio.run(scenario())
     finally:
         get_settings.cache_clear()
+
+
+UPLOAD='/api/databases/upload?filename=planted.db'
+
+
+@pytest.mark.parametrize('headers',[
+    {'origin':'https://attacker.example'},
+    {'origin':'http://localhost:9977'},
+    {'origin':'http://testserver:9977'},
+    {'origin':'null'},
+    {'origin':''},
+    {'sec-fetch-site':'cross-site'},
+])
+def test_other_websites_cannot_write(client,database,headers):
+    binary={'content-type':'application/octet-stream',**headers}
+    assert client.post(UPLOAD,content=database.read_bytes(),headers=binary).status_code==403
+    assert client.post('/api/databases/activate',json={'name':database.name},headers=headers).status_code==403
+    assert client.post('/api/prediction',headers=headers).status_code==403
+    assert not (database.parent/'uploads').exists()
+
+
+@pytest.mark.parametrize('origin',['http://127.0.0.1:5173','http://localhost:5173','http://testserver'])
+def test_own_frontend_can_write(client,database,origin):
+    response=client.post(UPLOAD,content=database.read_bytes(),headers={'content-type':'application/octet-stream','origin':origin})
+    assert response.status_code==201
+
+
+def test_upload_needs_a_type_that_forces_a_browser_preflight(client,database):
+    for content_type in ('text/plain','multipart/form-data',''):
+        response=client.post(UPLOAD,content=database.read_bytes(),headers={'content-type':content_type})
+        assert response.status_code==415
+    preflight=client.options(UPLOAD,headers={'origin':'https://attacker.example','access-control-request-method':'POST','access-control-request-headers':'content-type'})
+    assert preflight.status_code==400

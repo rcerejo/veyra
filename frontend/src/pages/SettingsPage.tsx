@@ -5,15 +5,16 @@ import type { DatabaseInfo, SnapshotProvenance } from '../types/api'
 import { CombineDatabasesPanel } from '../components/CombineDatabasesPanel'
 import { uploadProblem } from '../services/onboarding'
 
-interface Props { onDatabaseChanged: () => void }
+interface Props { onDatabaseChanged: () => void; onReview?: () => void }
 
-export function SettingsPage({ onDatabaseChanged }: Props) {
+export function SettingsPage({ onDatabaseChanged, onReview }: Props) {
   const [databases, setDatabases] = useState<DatabaseInfo[]>([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [snapshot, setSnapshot] = useState<{ name: string; provenance: SnapshotProvenance } | null>(null)
+  const [review, setReview] = useState(false)
   const input = useRef<HTMLInputElement>(null)
 
   async function refresh() {
@@ -26,8 +27,10 @@ export function SettingsPage({ onDatabaseChanged }: Props) {
   useEffect(() => { void refresh() }, [])
 
   async function activate(name: string) {
-    setBusy(name); setError(''); setNotice('')
-    try { await api.activateDatabase(name); await refresh(); onDatabaseChanged(); setNotice(`Connected to ${name}. Open Schema Explorer before asking questions.`) }
+    setBusy(name); setError(''); setNotice(''); setReview(false)
+    try { await api.activateDatabase(name); await refresh(); onDatabaseChanged(); 
+      const unclear = await api.context().then(context => context.review.length).catch(() => 0)
+      setNotice(`Connected to ${name}. ${unclear ? `${unclear} column${unclear === 1 ? ' needs' : 's need'} explaining before questions can use ${unclear === 1 ? 'it' : 'them'} reliably.` : 'Attach documentation, or review the schema, before asking questions.'}`); setReview(true) }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to activate database') }
     finally { setBusy('') }
   }
@@ -36,7 +39,7 @@ export function SettingsPage({ onDatabaseChanged }: Props) {
     if (!file) return
     const problem = uploadProblem(file)
     if (problem) { setError(problem); if (input.current) input.current.value = ''; return }
-    setBusy('upload'); setError(''); setNotice('')
+    setBusy('upload'); setError(''); setNotice(''); setReview(false)
     try { const database = await api.uploadDatabase(file); await refresh(); onDatabaseChanged(); setNotice(`Uploaded ${database.name}${database.active ? ' and connected' : '. Select Connect to use it'}. Review its schema next.`) }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to upload database') }
     finally { setBusy(''); if (input.current) input.current.value = '' }
@@ -55,7 +58,7 @@ export function SettingsPage({ onDatabaseChanged }: Props) {
     <section className="rounded-2xl border border-white/10 bg-panel p-5">
       <div className="flex items-center justify-between gap-4"><div><h2 className="font-medium">SQLite sources</h2><p className="mt-1 text-xs text-slate-500">Maximum upload size: 100 MB</p></div><button onClick={() => input.current?.click()} disabled={Boolean(busy)} className="inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-ink disabled:opacity-40"><HardDriveUpload size={16}/>{busy === 'upload' ? 'Uploading…' : 'Upload database'}</button><input ref={input} className="hidden" type="file" accept=".db,.sqlite,.sqlite3" onChange={event => void upload(event.target.files?.[0])}/></div>
       {error && <div role="alert" className="mt-4 rounded-lg border border-red-400/20 bg-red-400/[0.06] p-3 text-sm text-red-200">{error}</div>}
-      {notice && <p role="status" className="mt-4 rounded-lg border border-emerald-400/20 p-3 text-sm text-emerald-200">{notice}</p>}
+      {notice && <p role="status" className="mt-4 rounded-lg border border-emerald-400/20 p-3 text-sm text-emerald-200">{notice}{review && onReview && <button type="button" className="ml-2 underline" onClick={onReview}>Open Schema Explorer</button>}</p>}
       <button onClick={() => void refresh()} disabled={Boolean(busy) || loading} className="mt-4 text-xs text-accent disabled:opacity-40">Refresh database list</button>
       <div className="mt-5 divide-y divide-white/[0.07] rounded-xl border border-white/[0.08]">
         {loading ? <div className="flex items-center gap-2 p-4 text-sm text-slate-500"><LoaderCircle className="animate-spin" size={16}/>Loading databases…</div> : databases.length === 0 ? <div className="p-5 text-sm text-slate-500">No SQLite databases found.</div> : databases.map(database => <div key={database.name} className="flex items-center justify-between gap-4 p-4"><div className="flex min-w-0 items-center gap-3"><span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-white/[0.04] text-accent"><Database size={17}/></span><div className="min-w-0"><div className="truncate text-sm text-slate-200">{database.name}</div><div className="mt-0.5 text-xs text-slate-600">{formatBytes(database.size_bytes)}</div></div></div><div className="flex shrink-0 items-center gap-3">{database.name.startsWith('combined/') && <button disabled={Boolean(busy)} onClick={() => void inspectSnapshot(database.name)} className="text-xs text-accent disabled:opacity-40">Snapshot details</button>}{database.active ? <span className="inline-flex items-center gap-1.5 text-xs text-emerald-400"><Check size={14}/>Connected</span> : <button onClick={() => void activate(database.name)} disabled={Boolean(busy)} className="rounded-lg border border-white/10 px-3 py-1.5 text-xs text-slate-300 hover:bg-white/[0.04] disabled:opacity-40">{busy === database.name ? 'Connecting…' : 'Connect'}</button>}</div></div>)}

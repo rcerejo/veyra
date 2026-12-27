@@ -4,6 +4,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.schemas.context import Interpretation
+
 
 class QueryRequest(BaseModel):
     question: str = Field(min_length=3, max_length=1000)
@@ -28,7 +30,7 @@ class QueryFilter(BaseModel):
 
 class QueryGrouping(BaseModel):
     field: ColumnRef
-    grain: Literal['day', 'week'] | None = None
+    grain: Literal['day', 'week', 'month', 'year'] | None = None
 
 
 class QueryActivity(BaseModel):
@@ -122,6 +124,7 @@ class QueryResponse(BaseModel):
     rows: list[dict[str, Any]]
     metadata: QueryMetadata
     explanation: str
+    interpretations: list[Interpretation] = Field(default_factory=list)
 
 
 class ClarificationResponse(BaseModel):
@@ -129,4 +132,6 @@ class ClarificationResponse(BaseModel):
     question: str
     message: str
     suggestions: list[str]
-
+    interpretations: list[Interpretation] = Field(default_factory=list)
+    # Words that match nothing in this database, so the reader can define them.
+    unknown_words: list[str] = Field(default_factory=list)

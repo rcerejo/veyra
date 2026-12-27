@@ -62,12 +62,20 @@ class SQLiteAdapter(DatabaseAdapter):
                 tables.append(TableInfo(name, columns, foreign_keys))
             return tuple(tables)
 
+    def table_definitions(self) -> dict[str, str]:
+        with closing(self._connect()) as connection:
+            return {row[0]: row[1] or "" for row in connection.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+
     def profile_values(self, sample_limit: int = 5, max_columns: int = 60) -> dict[str, dict[str, list[Any]]]:
         """Return bounded, non-sensitive examples for likely categorical columns."""
         profiles: dict[str, dict[str, list[Any]]] = {}
         inspected = 0
         sensitive_terms = ("email", "name", "address", "phone", "token", "password", "secret", "key")
         categorical_terms = ("type", "status", "category", "channel", "country", "device", "variant", "plan", "tier", "action", "state", "stage", "role")
+        # Often categories, sometimes free text: kept only when the column has few values.
+        bounded_terms = ("region", "zone", "segment", "genre", "label", "department", "source", "priority", "method", "currency", "level", "kind")
+        bounded_limit = 50
         with closing(self._connect()) as connection:
             for table in self.discover_schema():
                 table_profile: dict[str, list[Any]] = {}
@@ -80,7 +88,8 @@ class SQLiteAdapter(DatabaseAdapter):
                     category_name=lowered in {'action_name','event_name','status_name','category_name','plan_name'}
                     if not is_text or any(term in lowered for term in sensitive_terms if term!='name') or ('name' in lowered and not category_name):
                         continue
-                    if not any(term in lowered for term in categorical_terms):
+                    bounded = not any(term in lowered for term in categorical_terms)
+                    if bounded and not any(term in lowered for term in bounded_terms):
                         continue
                     inspected += 1
                     quoted_table = table.name.replace('"', '""')
@@ -92,8 +101,11 @@ class SQLiteAdapter(DatabaseAdapter):
                     )
                     values = [
                         row[0][:80] if isinstance(row[0], str) else row[0]
-                        for row in connection.execute(sql, (sample_limit,))
+                        for row in connection.execute(sql, (bounded_limit + 1 if bounded else sample_limit,))
                     ]
+                    if bounded and len(values) > bounded_limit:
+                        continue
+                    values = values[:sample_limit]
                     if values:
                         table_profile[column.name] = values
                 if table_profile:
