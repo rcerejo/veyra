@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useId, useState } from 'react'
 import { BookOpen, Trash2 } from 'lucide-react'
 import { api } from '../services/api'
 import type { ContextTerm, DatasetContext, Interpretation, SchemaTable } from '../types/api'
@@ -43,26 +43,13 @@ export function TeachWord({ words, tables, onSaved }: { words: string[]; tables:
   </div>
 }
 
-export function VocabularyPanel({ tables }: { tables: SchemaTable[] }) {
-  const [context, setContext] = useState<DatasetContext | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  useEffect(() => {
-    let current = true
-    api.context().then(loaded => { if (current) setContext(loaded) }).catch(cause => { if (current) setError(cause instanceof Error ? cause.message : 'Unable to load your words') })
-    return () => { current = false }
-  }, [])
-  async function save(next: DatasetContext) {
-    setBusy(true); setError('')
-    try { setContext(await api.saveContext(next)); return true }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to save your words'); return false }
-    finally { setBusy(false) }
-  }
+interface PanelProps { tables: SchemaTable[]; context: DatasetContext; busy: boolean; onSave: (next: DatasetContext) => Promise<boolean>; onDraft: (next: DatasetContext) => void }
+
+export function VocabularyPanel({ tables, context, busy, onSave, onDraft }: PanelProps) {
   return <section className="mb-6 rounded-2xl border border-white/10 bg-panel p-5"><div className="flex items-center gap-2"><BookOpen size={17} className="text-accent"/><h2 className="font-medium text-slate-100">Your words for this data</h2></div>
     <p className="mt-2 max-w-3xl text-xs leading-5 text-slate-400">Tell Veyra what your team calls things, such as “shoppers” for a customers table or “the States” for country = US. Anyone using this workspace gets the same meanings, and every answer shows which ones it used. The database itself is not changed.</p>
-    {context?.stale && <div role="status" className="mt-3 rounded-lg border border-amber-400/20 bg-amber-400/[0.05] p-3 text-xs leading-5 text-amber-200">The database structure changed, so these words are paused. Remove any that no longer fit, then <button type="button" disabled={busy} className="underline" onClick={() => void save(context)}>use the rest again</button>.</div>}
-    {context && context.terms.length > 0 && <ul className="mt-3 divide-y divide-white/[0.07]">{context.terms.map((term, index) => <li key={term.phrase} className="flex items-center gap-3 py-2 text-sm"><span className="text-slate-100">{term.phrase}</span><span className="font-mono text-xs text-slate-400">{describeTerm(term)}</span><button type="button" disabled={busy} aria-label={`Remove ${term.phrase}`} className="ml-auto rounded p-1.5 text-slate-400 hover:bg-white/[0.05] hover:text-red-200" onClick={() => { const next = { ...context, terms: context.terms.filter((_, position) => position !== index) }; if (context.stale) setContext(next); else void save(next) }}><Trash2 size={14}/></button></li>)}</ul>}
-    {context && !context.stale && <TermForm tables={tables} busy={busy} action="Add" onSubmit={term => save(withTerm(context, term))}/>}
-    {error && <p role="alert" className="mt-3 text-xs text-red-200">{error}</p>}
+    {context.stale && <div role="status" className="mt-3 rounded-lg border border-amber-400/20 bg-amber-400/[0.05] p-3 text-xs leading-5 text-amber-200">The database structure changed, so your words and descriptions are paused. Remove any words that no longer fit, then <button type="button" disabled={busy} className="underline" onClick={() => void onSave(context)}>use the rest again</button>.</div>}
+    {context.terms.length > 0 && <ul className="mt-3 divide-y divide-white/[0.07]">{context.terms.map((term, index) => <li key={term.phrase} className="flex items-center gap-3 py-2 text-sm"><span className="text-slate-100">{term.phrase}</span><span className="font-mono text-xs text-slate-400">{describeTerm(term)}</span><button type="button" disabled={busy} aria-label={`Remove ${term.phrase}`} className="ml-auto rounded p-1.5 text-slate-400 hover:bg-white/[0.05] hover:text-red-200" onClick={() => { const next = { ...context, terms: context.terms.filter((_, position) => position !== index) }; if (context.stale) onDraft(next); else void onSave(next) }}><Trash2 size={14}/></button></li>)}</ul>}
+    {!context.stale && <TermForm tables={tables} busy={busy} action="Add" onSubmit={term => onSave(withTerm(context, term))}/>}
   </section>
 }

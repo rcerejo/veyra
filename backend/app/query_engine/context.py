@@ -16,9 +16,9 @@ import tempfile
 import threading
 
 from app.database.registry import DatabaseRegistry
-from app.query_engine.naming import FUNCTION_WORDS,phrase,singular,tokens,words
+from app.query_engine.naming import ABBREVIATIONS,FUNCTION_WORDS,is_identifier,phrase,singular,tokens,words
 from app.query_engine.planner import MONTHS
-from app.schemas.context import DatasetContext,Interpretation
+from app.schemas.context import ContextNote,ContextTerm,DatasetContext,Interpretation,ReviewItem
 
 # Words the planner itself gives meaning to. Renaming one would change what a question asks.
 RESERVED=FUNCTION_WORDS|set(MONTHS)|set('''after or not then than total sum net mean avg median top bottom most least fewest highest lowest largest biggest smallest best worst
@@ -83,6 +83,7 @@ class ContextStore:
         if update.fingerprint!=fingerprint(catalog):
             raise ContextConflict('The database structure changed. Reload and review your words before saving.')
         check_terms(update.terms,catalog,adapter)
+        check_notes(update.notes,catalog)
         with _lock:
             try:
                 previous=self.load(adapter.path,catalog).version
@@ -90,18 +91,128 @@ class ContextStore:
                 previous=update.version  # Saving a reviewed list replaces an unreadable file.
             if previous!=update.version:
                 raise ContextConflict('Someone else changed this vocabulary. Reload before saving.')
-            saved=DatasetContext(database=name,fingerprint=update.fingerprint,version=previous+1,terms=update.terms)
+            saved=DatasetContext(database=name,fingerprint=update.fingerprint,version=previous+1,terms=update.terms,notes=update.notes)
             self.folder.mkdir(parents=True,exist_ok=True)
             fd,temporary=tempfile.mkstemp(prefix='.saving-',dir=self.folder)
             try:
                 with os.fdopen(fd,'w',encoding='utf-8') as handle:
-                    handle.write(saved.model_dump_json(indent=2))
+                    handle.write(saved.model_dump_json(indent=2,exclude={'database_notes','review'}))
                     handle.flush()
                     os.fsync(handle.fileno())
                 os.replace(temporary,file)
             finally:
                 Path(temporary).unlink(missing_ok=True)
         return saved
+
+
+    def describe(self,adapter,catalog):
+        """The saved context plus what the database says about itself and what is still unclear."""
+        saved=self.load(adapter.path,catalog)
+        return with_documentation(saved,adapter,catalog)
+
+
+def with_documentation(context,adapter,catalog):
+    found=definition_notes(adapter.table_definitions(),catalog)
+    context=context.model_copy(update={'database_notes':found})
+    return context.model_copy(update={'review':unclear_columns(catalog,context)})
+
+
+def definition_notes(definitions,catalog):
+    """Read "-- comments" that the author left in CREATE TABLE, matched to their column."""
+    notes=[]
+    for table in catalog.tables.values():
+        names={c.name.casefold():c.name for c in table.columns}
+        seen=set()
+        for line in definitions.get(table.name,'').splitlines():
+            # A "--" inside a quoted default is data, so only comments after balanced quotes count.
+            match=next((m for m in re.finditer('--',line) if line[:m.start()].count("'")%2==0 and line[:m.start()].count('"')%2==0),None)
+            if match is None:
+                continue
+            text=line[match.end():].strip(' -')[:500].strip()
+            code=line[:match.start()].strip()
+            if not text:
+                continue
+            if re.match(r'create\s+table\b',code,re.I):
+                column=None
+            else:
+                name=re.match(r'[("\[`,\s]*(\w+)',code)
+                column=names.get(name[1].casefold()) if name else None
+                if column is None:
+                    continue
+            if column not in seen:
+                seen.add(column)
+                notes.append(ContextNote(table=table.name,column=column,text=text))
+    return notes
+
+
+def active_notes(context):
+    """Descriptions in force. A person's note replaces the database's own comment."""
+    if context is None:
+        return []
+    merged={(n.table,n.column):n for n in context.database_notes}
+    if not context.stale:
+        merged.update({(n.table,n.column):n for n in context.notes})
+    return list(merged.values())
+
+
+# Short words that are ordinary names, not codes.
+PLAIN=set('id key url sku age tax fee day zip ip vat usd eur gbp cad aud on at is has to of by no in up utc pct sms css html csv pdf my ms kg cm km mb gb'.split())|set(ABBREVIATIONS)
+VAGUE=set('type status value code flag data info level score rate result other misc field attribute attr metric val var col column'.split())
+
+
+def unclear_columns(catalog,context):
+    documented={(n.table,n.column) for n in active_notes(context)}|{(t.table,t.column) for t in context.terms if t.value is None}
+    items=[]
+    for table in catalog.tables.values():
+        linked={k.column for k in table.foreign_keys}
+        for column in table.columns:
+            if (table.name,column.name) in documented:
+                continue
+            parts=words(column.name)
+            codes=[p for p in parts if p not in PLAIN and (re.fullmatch(r'[a-z]{0,4}\d+',p) or len(p)<=2 or not re.search('[aeiouy]',p))]
+            if codes:
+                items.append((0,table.name,column.name,f'"{codes[0]}" is not a word people would recognise.'))
+            elif is_identifier(column.name) and not column.primary_key and column.name not in linked:
+                target=next((t for t in catalog.tables if t!=table.name and tokens(t)==tokens(column.name)-{'id','key'}),None)
+                if target:
+                    items.append((1,table.name,column.name,f'Looks like a link to {target}, but the database does not declare it, so questions cannot combine the two tables.'))
+            elif len(parts)==1 and parts[0] in VAGUE:
+                items.append((2,table.name,column.name,f'"{column.name}" alone does not say what it measures or which values it holds.'))
+    return [ReviewItem(table=t,column=c,reason=r) for _,t,c,r in sorted(items,key=lambda i:i[0])]
+
+
+def check_notes(notes,catalog):
+    seen=set()
+    for note in notes:
+        table=catalog.tables.get(note.table)
+        if table is None:
+            raise ContextError(f'There is no table named {note.table}.')
+        if note.column is not None and note.column not in {c.name for c in table.columns}:
+            raise ContextError(f'{note.table} has no column named {note.column}.')
+        if (note.table,note.column) in seen:
+            raise ContextError(f'{note.table}{"."+note.column if note.column else ""} is described twice. Keep one description.')
+        seen.add((note.table,note.column))
+
+
+def documented_matches(question,catalog,context):
+    """Find unknown question words inside descriptions.
+
+    A description is evidence for a suggestion, never permission to answer: prose such as
+    "not the same as turnover" would otherwise be read as a definition.
+    """
+    rewrites=[]
+    hints=[]
+    notes=active_notes(context)
+    for word in unknown_words(question,catalog):
+        places=[n for n in notes if singular(word.casefold()) in tokens(n.text.casefold())]
+        if not 1<=len(places)<=3:
+            continue
+        names=[n.table+('.'+n.column if n.column else '') for n in places]
+        hints.append(f'"{word}" appears in the description of {" and ".join(names)}.')
+        for note in places:
+            term=ContextTerm.model_construct(phrase=word,table=note.table,column=note.column,value=None)
+            rewrites.append(re.sub(r'\b'+re.escape(word)+r'\b',lambda _:_replacement(term,catalog),question))
+    return rewrites,hints
 
 
 def _key(text):

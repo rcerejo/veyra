@@ -72,7 +72,8 @@ export interface QueryResult {
 
 export interface Interpretation { phrase: string; meaning: string; source: 'workspace' | 'built_in' }
 export interface ContextTerm { phrase: string; table: string; column: string | null; value: string | null }
-export interface DatasetContext { database: string; fingerprint: string; version: number; stale: boolean; terms: ContextTerm[] }
+export interface ContextNote { table: string; column: string | null; text: string }
+export interface DatasetContext { database: string; fingerprint: string; version: number; stale: boolean; terms: ContextTerm[]; notes: ContextNote[]; database_notes: ContextNote[]; review: { table: string; column: string; reason: string }[] }
 
 export interface Clarification {
   status: 'clarification_required'

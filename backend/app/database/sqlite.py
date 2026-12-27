@@ -62,6 +62,11 @@ class SQLiteAdapter(DatabaseAdapter):
                 tables.append(TableInfo(name, columns, foreign_keys))
             return tuple(tables)
 
+    def table_definitions(self) -> dict[str, str]:
+        with closing(self._connect()) as connection:
+            return {row[0]: row[1] or "" for row in connection.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+
     def profile_values(self, sample_limit: int = 5, max_columns: int = 60) -> dict[str, dict[str, list[Any]]]:
         """Return bounded, non-sensitive examples for likely categorical columns."""
         profiles: dict[str, dict[str, list[Any]]] = {}

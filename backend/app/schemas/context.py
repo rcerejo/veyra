@@ -17,12 +17,27 @@ class ContextTerm(BaseModel):
         return self
 
 
+class ContextNote(BaseModel):
+    """What a table or column means, in plain language. Never executed or used as a definition."""
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    table: str = Field(min_length=1, max_length=128)
+    column: str | None = Field(default=None, min_length=1, max_length=128)
+    text: str = Field(min_length=1, max_length=500)
+
+
+class ReviewItem(BaseModel):
+    table: str
+    column: str
+    reason: str
+
+
 class ContextUpdate(BaseModel):
     model_config = ConfigDict(extra='forbid')
     database: str = Field(min_length=1, max_length=255)
     fingerprint: str = Field(pattern=r'^[0-9a-f]{64}$')
     version: int = Field(ge=0)
     terms: list[ContextTerm] = Field(max_length=200)
+    notes: list[ContextNote] = Field(default_factory=list, max_length=5000)
 
 
 class DatasetContext(BaseModel):
@@ -32,6 +47,11 @@ class DatasetContext(BaseModel):
     # True when the schema changed after these terms were saved; they are not applied.
     stale: bool = False
     terms: list[ContextTerm] = Field(default_factory=list)
+    notes: list[ContextNote] = Field(default_factory=list)
+    # Computed on read, never stored: comments written in the database's own definition,
+    # and undocumented columns whose names do not explain themselves.
+    database_notes: list[ContextNote] = Field(default_factory=list)
+    review: list[ReviewItem] = Field(default_factory=list)
 
 
 class Interpretation(BaseModel):

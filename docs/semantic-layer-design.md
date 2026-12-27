@@ -12,6 +12,15 @@ People can name existing tables, columns and stored text values in their own wor
 - Responses list each reading in `interpretations`, including the small set of built-in synonyms. Those apply only when the word is absent from the schema and exactly one table matches.
 - Anyone who can use the workspace can edit terms. This is not an authenticated approval or audit system.
 
+## Implemented: documentation
+
+Tables and columns can carry plain-language descriptions, stored with the vocabulary and paused by the same schema check.
+
+- Sources: a CSV with the columns `table,column,description,also_called` (Schema Explorer offers a template listing every column), inline editing, and `-- comments` found in the database's own `CREATE TABLE` text. A person's description replaces a database comment.
+- `also_called` names become vocabulary terms and can answer questions. Descriptions cannot: when a question uses an unknown word that appears in a description, Veyra offers the rewritten question as a suggestion. Prose such as "not the same as turnover" must not act as a definition.
+- Undocumented columns with coded names, single vague names such as `status`, or undeclared links to another table are listed for review. The list checks names only; it does not judge data.
+- Descriptions are included in prompts to the configured model as untrusted data.
+
 ## Current behavior
 
 `ActivityMetricService` declares canonical required fields in `ACTIVITY_DEFINITIONS` and checks them before calculation. Retention directly requires users.user_id/signup_date and events.user_id/event_timestamp. Funnels require the canonical events table and an explicitly supplied step list/window. Experimentation requires experiments, experiment_assignments and events, with an optional compatible sessions table. Growth and prediction also use canonical product fields. These checks are safety contracts, not a semantic mapping system.

@@ -597,7 +597,11 @@ def plan_compositional(question,catalog,today=None):
                 raise CoverageError('Specify a row-list limit from 1 to 5000; aggregate/ranked limits need an explicit ranking definition.')
             plan.limit=limit
             plan.requested_operations.append('limit')
-        if re.search(r'\d',text) and not (comparators or plan.dates or limit_match or has_numeric_equality):
+        # The digit in "gm v1" or "address2" belongs to a column name, not to a condition.
+        unnamed=text
+        for name in sorted({c.name for t in {base,*[j.right_table for j in plan.joins]} for c in catalog.tables[t].columns if re.search(r'\d',c.name)},key=len,reverse=True):
+            unnamed=re.sub(r'\b'+r'[ _]*'.join(map(re.escape,words(name)))+r'\b',' ',unnamed)
+        if re.search(r'\d',unnamed) and not (comparators or plan.dates or limit_match or has_numeric_equality):
             raise CoverageError('A numeric/date qualifier is not represented; specify its field/operator or date boundaries.')
         # Multiple explicitly mentioned fact tables without a represented join are unsupported.
         referenced={t for t in catalog.tables if tokens(t)<=tokens(subject)}

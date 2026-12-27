@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest'
+import { renderToStaticMarkup } from 'react-dom/server'
+import type { DatasetContext, SchemaTable } from '../types/api'
+import { DocumentationPanel } from './Documentation'
+import { documentationTemplate, mergeDocumentation, parseCsv, withNote } from './documentationFile'
+
+const column = (name: string) => ({ name, data_type: 'TEXT', nullable: true, primary_key: false })
+const tables: SchemaTable[] = [{ name: 'sales', columns: [column('gmv'), column('seg3')], foreign_keys: [], sample_values: {} }]
+const context: DatasetContext = { database: 'uploads/shop.db', fingerprint: 'f', version: 0, stale: false, terms: [], notes: [],
+  database_notes: [{ table: 'sales', column: 'gmv', text: 'Turnover, "gross"' }], review: [{ table: 'sales', column: 'seg3', reason: 'Unclear.' }] }
+
+describe('documentation files', () => {
+  it('round-trips the template without inventing changes', () => {
+    const template = documentationTemplate(tables, context)
+    expect(parseCsv(template)).toEqual([['table', 'column', 'description', 'also_called'], ['sales', '', '', ''], ['sales', 'gmv', 'Turnover, "gross"', ''], ['sales', 'seg3', '', '']])
+    expect(mergeDocumentation(template, tables, context)).toMatchObject({ described: 0, named: 0 })
+  })
+  it('adds descriptions and names, whatever the separator, case or line endings', () => {
+    const merged = mergeDocumentation('\uFEFFTable;Column;Description;Also called\r\nSALES;Seg3;"Segment; a\nto c";group|cohort\r\nsales;;One checkout;', tables, context)
+    expect(merged.context.notes).toEqual([{ table: 'sales', column: 'seg3', text: 'Segment; a\nto c' }, { table: 'sales', column: null, text: 'One checkout' }])
+    expect(merged.context.terms.map(term => term.phrase)).toEqual(['group', 'cohort'])
+  })
+  it('keeps existing text when a cell is blank and rejects unknown names entirely', () => {
+    const noted = withNote(context, 'sales', 'seg3', 'Kept')
+    expect(mergeDocumentation('table,column,description\nsales,seg3,', tables, noted).context.notes).toEqual(noted.notes)
+    expect(() => mergeDocumentation('table,column,description\nsales,seg3,ok\nsales,nope,x', tables, context)).toThrow('sales.nope')
+    expect(() => mergeDocumentation(`table,column,description\nsales,seg3,${'x'.repeat(501)}`, tables, context)).toThrow('over 500')
+    expect(() => mergeDocumentation('table,column,also_called\nsales,seg3,a.b', tables, context)).toThrow('“a.b”')
+    expect(() => mergeDocumentation('a,b\n1,2', tables, context)).toThrow('headings')
+    expect(() => parseCsv('table,"open')).toThrow('never closed')
+  })
+  it('stores formula-like text safely for spreadsheets', () => {
+    const noted = withNote(context, 'sales', 'seg3', '=1+1')
+    const template = documentationTemplate(tables, noted)
+    expect(template).toContain("'=1+1")
+    expect(mergeDocumentation(template, tables, noted).described).toBe(0)
+  })
+  it('lists unclear columns with a way to describe them', () => {
+    const html = renderToStaticMarkup(<DocumentationPanel tables={tables} context={context} busy={false} onSave={async () => true}/>)
+    expect(html).toContain('1 column needs')
+    expect(html).toContain('Add description for sales.seg3')
+  })
+})

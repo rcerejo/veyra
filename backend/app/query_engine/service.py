@@ -11,7 +11,7 @@ from app.core.config import Settings
 from app.database.schema import SchemaCatalog
 from app.database.sqlite import SQLiteAdapter
 from app.database.registry import DatabaseRegistry
-from app.query_engine.context import ContextStore, interpret, suggestions, unknown_words
+from app.query_engine.context import ContextStore, active_notes, documented_matches, interpret, suggestions, unknown_words
 from app.query_engine.planner import deterministic_sql, plan_question
 from app.query_engine.ranking import tie_note
 from app.query_engine.semantic import _date_column
@@ -34,12 +34,17 @@ class QueryService:
         started = time.perf_counter()
         def discover_catalog():
             catalog = SchemaCatalog(self.adapter.discover_schema(), self.adapter.profile_values(sample_limit=50))
-            return catalog, self.context.load(self.adapter.path, catalog)
+            context = self.context.describe(self.adapter, catalog)
+            catalog.descriptions = {(n.table, n.column): n.text for n in active_notes(context)}
+            return catalog, context
         catalog, context = await run_in_threadpool(discover_catalog)
         # Everything below plans the question in the database's own words.
         asked, interpretations = interpret(request.question, catalog, context)
         def clarify(message, suggest=False, first=()):
             plans = lambda option: plan_compositional(option, catalog).sql is not None
+            rewrites, hints = documented_matches(asked, catalog, context)
+            message = ' '.join([message, *hints])
+            first = [*rewrites, *first]
             return ClarificationResponse(question=request.question, message=message, interpretations=interpretations,
                 unknown_words=unknown_words(asked, catalog),
                 suggestions=suggestions(asked, catalog, plans, first) if suggest else [])
