@@ -284,7 +284,7 @@ def parse_dates(text,catalog,base):
         end=days[-1].isoformat() if len(days)==2 or start is None else None
         if len(days)==2 and re.search(r'\b(through|inclusive)\b',text):
             end=(days[-1]+timedelta(days=1)).isoformat()
-        if len(days)==1 and re.search(r'\bon\s*$',before) and not re.search(r'after',before):
+        if len(days)==1 and start and not re.search(r'\b(?:after|since|from|starting)\s*(?:on\s*)?$',before):
             end=(days[0]+timedelta(days=1)).isoformat()
         return QueryDateConstraint(field=field,start=start,end=end)
     iso=re.findall(r'\b20\d{2}-\d{2}-\d{2}\b',text)
@@ -293,6 +293,8 @@ def parse_dates(text,catalog,base):
         if len(days)!=2:
             raise CoverageError('Specify both ISO date boundaries and whether the end is exclusive.')
         return QueryDateConstraint(field=field,start=days[0].isoformat(),end=days[1].isoformat())
+    if len(re.findall(r'\b(?:'+'|'.join(MONTHS)+r')\b',text))>1:
+        raise CoverageError('Name one month, or give both dates of the window; a second month will not be dropped.')
     window=_time_window(text)
     if window:
         return QueryDateConstraint(field=field,start=window[0],end=window[1])
@@ -325,12 +327,14 @@ def plan_compositional(question,catalog,today=None):
         if re.search(r'\b(then|fraction|ratio|without|having)\b|\bwith no\b|\bwho are not\b|\bmore than (?:one|two)\b|\bat least (?:two|three)\b',text):
             raise CoverageError('This request needs an ordered, ratio, or related-record condition that this planner version cannot compile safely. Specify the relationship/steps and denominator; it will not be replaced by a simple count.')
         grouping_match=re.search(r'\b(?:by|per|in each)\s+(.+?)(?:\s+(?:in|from|during|where|for)\b|$)',text)
+        if len(re.findall(r'\b(?:by|per|in each)\s+(?!day\b)',text))>1:
+            raise CoverageError('Two groupings or denominators were requested (for example "per user by country"). Ask for one, or list the groupings together as "by A and B".')
         grouping_text=(re.split(r',?\s+(?:including|counting|deduplicating|not|breaking|allowing)\b',grouping_match[1],maxsplit=1)[0] if grouping_match else '')
         subject=text[:grouping_match.start()] if grouping_match else text
         qt=tokens(subject)
         scores={t:len(tokens(t)&qt)*10+(25 if t.replace('_',' ') in subject else 0) for t in catalog.tables}
         average=bool(re.search(r'\b(average|avg|mean)\b',text))
-        summing=bool(re.search(r'\b(total|sum|net)\b',text))
+        summing=bool(re.search(r'\b(total|sum|net|how much)\b',text))
         counting=bool(re.search(r'\b(how many|counts?|number of)\b',text))
         metric_candidates=[]
         for table in catalog.tables:
@@ -508,13 +512,30 @@ def plan_compositional(question,catalog,today=None):
         # Account for leftover content words rather than accepting an unknown adjective
         # as permission to return every row. This is bounded grammar coverage, not a
         # claim of complete natural-language understanding.
-        grammar=tokens('show list give me all records rows data instances how many are there exist count number of total sum net average mean avg nonmissing missing null negative distinct unique different in on from during for between to through inclusive before after or and at least most greater less than over under heavier whose where is equals of the a an each day daily grouped including states with please break down amounts relationships ledger limit first only')
+        grammar=tokens('show list give me all records rows data instances how many are there exist count number of total sum net average mean avg what was were much nonmissing missing null negative distinct unique different in on from during for between to through inclusive before after or and at least most greater less than over under heavier whose where is equals of the a an each day daily grouped including states with please break down amounts relationships ledger limit first only')
         known=set(grammar)|set(MONTHS)|equality_words|distinct_words|tokens(' '.join(str(f.value) for f in plan.filters if f.value is not None))
         for table in connected:
             known|=tokens(table)
             for column in catalog.tables[table].columns:
                 known|=tokens(column.name)
         residual={w for w in tokens(subject)-known if not w.isdigit()}
+        # Conditions may also follow the grouping ("by country excluding US"). Column
+        # names there are only grounded as the groupings actually compiled.
+        if grouping_match:
+            tail_known=set(grammar)|set(MONTHS)|tokens('by per each and week month last this')|tokens(' '.join(str(f.value) for f in plan.filters if f.value is not None))
+            tail_known|=equality_words|distinct_words
+            for g in plan.groupings:
+                tail_known|=tokens(g.field.column)|tokens(g.field.table)
+            # A relationship role ("destination zone") names the join key it selected.
+            for join in plan.joins:
+                for left,right in join.equalities:
+                    tail_known|=tokens(left.column)|tokens(right.column)|tokens(join.left_table)|tokens(join.right_table)
+            for f in plan.filters:
+                tail_known|=tokens(f.field.column)
+            for d in plan.dates:
+                tail_known|=tokens(d.field.column)
+            tail_known|=tokens(base)
+            residual|={w for w in tokens(text[grouping_match.start():])-tail_known if not w.isdigit()}
         # Simple viewing/view morphology is shared by schema and ordinary prose.
         residual={w for w in residual if not (w.endswith('ing') and w[:-3] in known)}
         if residual:

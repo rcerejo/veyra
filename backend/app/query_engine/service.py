@@ -33,12 +33,8 @@ class QueryService:
             return SchemaCatalog(self.adapter.discover_schema(), self.adapter.profile_values())
         catalog = await run_in_threadpool(discover_catalog)
         sql = deterministic_sql(request.question)
-        # Extra predicates must not be swallowed by a canonical count/lookup template.
-        if re.search(r'\b(missing|null|nonmissing|at least|at most|greater than|less than|negative|whose)\b|[<>!=]',request.question,re.I) or (re.search(r'\bwhere\b',request.question,re.I) and 'all instances where' not in request.question.casefold()):
-            sql=None
-        if sql and re.search(r'\b(by|per|in each)\b',request.question,re.I) and 'GROUP BY' not in sql.upper():
-            sql=None
-        if sql and re.fullmatch(r'SELECT COUNT\(\*\) AS \w+ FROM \w+',sql,re.I) and not re.fullmatch(r'(?:how many|count)\s+\w+(?:\s+are there)?[?.! ]*',request.question,re.I):
+        # Templates already refuse words they do not cover; symbols are not words.
+        if re.search(r'[<>=]|!=',request.question):
             sql=None
         if sql is not None:
             try:

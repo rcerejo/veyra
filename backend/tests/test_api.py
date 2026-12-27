@@ -31,7 +31,10 @@ def test_database_list_and_upload(client, database):
     )
     assert uploaded.status_code == 201
     assert uploaded.json()["name"] == "uploads/customer-analytics.sqlite"
-    assert uploaded.json()["active"] is True
+    assert uploaded.json()["active"] is False
+    assert client.get("/api/health").json()["database"]["name"] == database.name
+    connected = client.post("/api/databases/activate", json={"name": uploaded.json()["name"]})
+    assert connected.json()["active"] is True
     assert client.get("/api/health").json()["database"]["name"] == "customer-analytics.sqlite"
 
 

@@ -4,6 +4,7 @@ import hmac
 import logging
 import time
 import uuid
+from urllib.parse import urlsplit
 
 from starlette.responses import JSONResponse
 from starlette.exceptions import HTTPException
@@ -11,6 +12,23 @@ from starlette.exceptions import HTTPException
 from app.core.config import get_settings
 
 logger=logging.getLogger('veyra.requests')
+
+
+def trusted_origin(headers,settings):
+    """Browsers attach Origin to every cross-site write, and pages cannot forge it.
+
+    Clients without one (scripts, the gateway's health checks) are not browser pages,
+    so they carry no cross-site risk. CORS alone does not stop a write: it only hides
+    the response from the calling page.
+    """
+    origin=headers.get(b'origin')
+    if origin is None:
+        return headers.get(b'sec-fetch-site',b'none') in (b'none',b'same-origin')
+    origin=origin.decode('latin-1')
+    if origin in settings.cors_origins:
+        return True
+    host=headers.get(b'host',b'').decode('latin-1')
+    return bool(host) and urlsplit(origin).netloc.casefold()==host.casefold()
 
 
 class RequestBoundary:
@@ -39,6 +57,8 @@ class RequestBoundary:
             expected=settings.gateway_api_key.get_secret_value().encode() if settings.gateway_api_key else b''
             if not expected or not hmac.compare_digest(supplied,expected):
                 return await reject(401,'Authentication required')
+        if is_api and scope.get('method') not in ('GET','HEAD','OPTIONS') and not trusted_origin(headers,settings):
+            return await reject(403,'Requests from other websites are not allowed')
         if settings.environment=='production' and not settings.enable_admin_jobs and path in ('/api/evaluation','/api/prediction'):
             return await reject(403,'Administrative analysis jobs are disabled')
         if self.limit is None:
