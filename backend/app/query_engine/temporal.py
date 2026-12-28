@@ -5,6 +5,7 @@ import re
 from app.schemas.query import QueryDateConstraint,QueryTimestampComparison
 from app.query_engine.naming import is_date_name
 from app.query_engine.planner import MONTHS
+from app.query_engine.semantic import RELATIVE,_time_window
 
 
 def timestamp_role(catalog,table,hint=''):
@@ -27,11 +28,11 @@ def timestamp_role(catalog,table,hint=''):
 
 def split_window(fragment):
     month='|'.join(MONTHS)
-    value=rf'(?:{month})\b|20\d{{2}}-\d{{2}}-\d{{2}}\b|(?:last|this)\b'
+    value=rf'(?:{month})\b|20\d{{2}}\b|q[1-4] 20\d{{2}}\b|(?:last|this)\b'
     match=re.search(rf'\s+(?:on or after|on or before|at or after|at or before|before|after|during|in|on|from|since)\s+(?=(?:the\s+)?(?:{value}))',fragment)
     if match:
         return fragment[:match.start()],fragment[match.start():].strip()
-    match=re.search(r'\s+(?:last|this)\s+(?:\d+\s+(?:utc\s+)?(?:calendar\s+)?days|week|month)\b',fragment)
+    match=re.search(r'\s+(?:last|this)\s+(?:\d+\s+(?:utc\s+)?(?:calendar\s+)?(?:days|weeks|months)|week|month|quarter|year)\b|\s+(?:today|yesterday)\b',fragment)
     return (fragment[:match.start()],fragment[match.start():].strip()) if match else (fragment,None)
 
 
@@ -57,6 +58,12 @@ def calendar_window(text,field,today=None,year=None):
             end=first if which=='last' else date(first.year+int(first.month==12),1 if first.month==12 else first.month+1,1)
         return QueryDateConstraint(field=field,start=start.isoformat(),end=end.isoformat(),normalized=True,
             resolution='UTC calendar window; last N days excludes today; weeks start Monday')
+    whole=re.fullmatch(r'(?:in|during)\s+(20\d{2})',value)
+    if whole:
+        return QueryDateConstraint(field=field,start=f'{whole[1]}-01-01',end=f'{int(whole[1])+1}-01-01',normalized=True,resolution='UTC calendar year')
+    plain=re.sub(r'^(?:in|during|over)\s+(?:the\s+)?','',value)
+    if re.fullmatch(RELATIVE,plain) and (window:=_time_window(plain,current)):
+        return QueryDateConstraint(field=field,start=window[0],end=window[1],normalized=True,resolution='UTC calendar window')
     years=re.findall(r'\b(20\d{2})\b',value)
     chosen=int(years[0]) if years else year or current.year
     if len(set(years))>1:

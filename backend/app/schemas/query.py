@@ -9,6 +9,8 @@ from app.schemas.context import Interpretation
 
 class QueryRequest(BaseModel):
     question: str = Field(min_length=3, max_length=1000)
+    # The rows people chose to leave out of the dashboards are left out here too.
+    apply_filters: bool = True
 
 
 class ColumnRef(BaseModel):
@@ -17,15 +19,16 @@ class ColumnRef(BaseModel):
 
 
 class QueryMeasure(BaseModel):
-    function: Literal['count', 'sum', 'average']
+    function: Literal['count', 'sum', 'average', 'max', 'min']
     field: ColumnRef | None = None
     distinct: bool = False
 
 
 class QueryFilter(BaseModel):
     field: ColumnRef
-    operator: Literal['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'is_null', 'not_null']
+    operator: Literal['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'is_null', 'not_null', 'in', 'not_in']
     value: str | int | float | None = None
+    values: list[str | int | float] = Field(default_factory=list)
 
 
 class QueryGrouping(BaseModel):
@@ -63,6 +66,7 @@ class QueryJoin(BaseModel):
     right_table: str
     equalities: list[tuple[ColumnRef, ColumnRef]]
     constraint_id: int
+    optional: bool = False  # Keep rows with no match, for conditions that leave something out.
 
 
 class QueryRanking(BaseModel):
@@ -76,6 +80,9 @@ class QueryExistence(BaseModel):
     joins: list[QueryJoin] = Field(default_factory=list)
     filters: list[QueryFilter] = Field(default_factory=list)
     negated: bool = False
+    # Compare the number of related rows instead of asking whether any exist.
+    count_operator: Literal['gt', 'gte', 'lt', 'lte', 'eq'] | None = None
+    count_value: int | None = None
     dates: list[QueryDateConstraint] = Field(default_factory=list)
     timestamps: list[QueryTimestampComparison] = Field(default_factory=list)
 
@@ -95,6 +102,8 @@ class CompositionalQuery(BaseModel):
     limit: int = Field(default=5000, ge=1, le=5000)
     requested_operations: list[str] = Field(default_factory=list)
     unresolved_operations: list[str] = Field(default_factory=list)
+    # (words in the question, what they were taken to mean), always shown with the answer.
+    assumptions: list[tuple[str, str]] = Field(default_factory=list)
 
 
 class QueryPlan(BaseModel):
@@ -125,6 +134,9 @@ class QueryResponse(BaseModel):
     metadata: QueryMetadata
     explanation: str
     interpretations: list[Interpretation] = Field(default_factory=list)
+    # Readable headings for the SQL column names.
+    labels: dict[str, str] = Field(default_factory=dict)
+    filters_applied: list[str] = Field(default_factory=list)
 
 
 class ClarificationResponse(BaseModel):
@@ -135,3 +147,5 @@ class ClarificationResponse(BaseModel):
     interpretations: list[Interpretation] = Field(default_factory=list)
     # Words that match nothing in this database, so the reader can define them.
     unknown_words: list[str] = Field(default_factory=list)
+    # The dashboard that answers this kind of question.
+    page: str | None = None

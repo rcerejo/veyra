@@ -8,6 +8,9 @@ from dataclasses import dataclass, replace
 import re
 import sqlite3
 
+import sqlglot
+from sqlglot import exp
+
 from app.database.adapter import ColumnInfo, TableInfo
 from app.database.sqlite import SQLiteAdapter
 from app.schemas.context import TableMapping
@@ -118,12 +121,78 @@ class MappedAdapter(SQLiteAdapter):
                 if role not in self.mappings and table and any(c.name == 'user_id' for c in table.columns):
                     self.mappings[role] = TableMapping(role=role, table=role, columns={'user_id': 'user_id'})
 
-    def _where(self, mapping):
+        self.warnings = []
+        self._until = {}
+        self._ignore_future()
+
+    def _ignore_future(self):
+        """A mistyped year such as 2099 would become "today" for every dashboard."""
+        for role, (column, noun) in {'users': ('signup_date', 'signup dates'), 'events': ('event_timestamp', 'activity events'), 'sessions': ('session_start', 'sessions'), 'orders': ('order_timestamp', 'orders')}.items():
+            mapping = self.mappings.get(role) or (TableMapping(role=role, table=role, columns={}) if role in self._physical else None)
+            stored = {c.name for c in self._physical[mapping.table].columns} if mapping else set()
+            source = mapping and (mapping.columns.get(column) or (column if column in stored else None))
+            if not source:
+                continue
+            stamp = f"DATE({FORMATS[mapping.formats.get(column, 'iso')].format(quoted(source))})"
+            count = SQLiteAdapter(self.path).execute_readonly(f"SELECT SUM({stamp} > DATE('now','+1 day')) AS late, COUNT({stamp}) AS n FROM {quoted(mapping.table)}", 1, 8)[1][0]
+            # Data that is entirely in the future is a plan or a test set, not a typing mistake.
+            if not count['late'] or count['late'] == count['n']:
+                continue
+            columns = {**mapping.columns, column: source}
+            if 'user_id' in stored:
+                columns.setdefault('user_id', 'user_id')
+            self.mappings[role] = mapping.model_copy(update={'columns': columns})
+            self._until[role] = f"({stamp} IS NULL OR {stamp} <= DATE('now','+1 day'))"
+            self.warnings.append(f"{count['late']:,} future date{'' if count['late'] == 1 else 's'} in {mapping.table}.{source} ignored.")
+
+    def scope(self, sql):
+        """Apply the saved row filters to a question's own SQL, so it matches the dashboards.
+
+        The filtered tables are written out as WITH clauses, so the SQL shown is the SQL run.
+        A filter on a column the question itself mentions is left to the question.
+        """
+        tree = sqlglot.parse_one(sql, read='sqlite')
+        named = {c.name.casefold() for c in tree.find_all(exp.Column)}
+        used = {t.name for t in tree.find_all(exp.Table)}
+        clauses, notes, skipped = {}, [], []
+        shared = [m.table for m in self.mappings.values()]
+        for role, mapping in self.mappings.items():
+            if mapping.table not in used:
+                continue
+            kept = [f for f in mapping.filters if f.column.casefold() not in named]
+            skipped += [f'{mapping.table}.{f.column}' for f in mapping.filters if f not in kept]
+            people = self.mappings.get('users')
+            person_free = self._left_out and role in LINKED and not {f.column.casefold() for f in people.filters} & named
+            if self._left_out and role in LINKED and not person_free:
+                skipped += [f'{people.table}.{f.column}' for f in people.filters if f.column.casefold() in named]
+            where = self._where(mapping.model_copy(update={'filters': kept}), person_free, False)
+            if not where:
+                continue
+            if shared.count(mapping.table) > 1:
+                skipped.append(mapping.table)
+                continue
+            clauses[mapping.table] = f'{quoted(mapping.table)} AS (SELECT * FROM main.{quoted(mapping.table)}{where})'
+            notes += filter_notes([mapping.model_copy(update={'filters': kept})])
+            if person_free:
+                notes += filter_notes([people])
+        if clauses:
+            sql = 'WITH ' + ', '.join(clauses.values()) + (', ' + sql[5:] if sql.startswith('WITH ') else ' ' + sql)
+        return sql, list(dict.fromkeys(notes)), list(dict.fromkeys(skipped))
+
+    def _where(self, mapping, people=True, dates=True):
         parts = [condition(mapping.filters)] if mapping.filters else []
-        if self._left_out and mapping.role in LINKED:
+        if dates and mapping.role in self._until and mapping.role != 'users':
+            parts.append(self._until[mapping.role])
+        if people and self._left_out and mapping.role in LINKED:
             person = quoted(mapping.columns['user_id'])
             parts.append(f'({person} IS NULL OR {person} NOT IN {self._left_out})')
         return f" WHERE {' AND '.join(parts)}" if parts else ''
+
+    def _value(self, mapping, name, column):
+        value = FORMATS[mapping.formats.get(name, 'iso')].format(quoted(column))
+        if mapping.role == 'users' and name == 'signup_date' and 'users' in self._until:
+            return f"CASE WHEN {self._until['users']} THEN {value} END"  # The person stays; the date does not.
+        return value
 
     def _columns(self, mapping):
         """(name shown to the dashboards, stored column) for one mapped table."""
@@ -140,7 +209,7 @@ class MappedAdapter(SQLiteAdapter):
             connection.execute('PRAGMA temp_store = MEMORY')
             connection.execute('PRAGMA query_only = OFF')  # The file itself is opened read-only.
             for mapping in self.mappings.values():
-                parts = [f"{FORMATS[mapping.formats.get(name, 'iso')].format(quoted(column.name))} AS {quoted(name)}" for name, column in self._columns(mapping)]
+                parts = [f"{self._value(mapping, name, column.name)} AS {quoted(name)}" for name, column in self._columns(mapping)]
                 connection.execute(f"CREATE TEMP VIEW {quoted(mapping.role)} AS SELECT {', '.join(parts)} FROM main.{quoted(mapping.table)}{self._where(mapping)}")
             connection.execute('PRAGMA query_only = ON')
         except Exception:

@@ -214,3 +214,47 @@ def test_values_to_choose_from(refunds):
         db.executemany('INSERT INTO sales(state) VALUES(?)',[(str(i),) for i in range(60)])
         db.commit()
     assert get('state').json()=={'values':[],'too_many':True}
+
+
+def test_questions_use_the_same_rows_as_the_dashboards(refunds):
+    ask=lambda q,**o: refunds.post('/api/query',json={'question':q,**o}).json()
+    assert with_filters(refunds,[('users','my customers',USERS,[('nation','except',['CA'])]),('orders','sales',SALES,[('state','except',["it's refunded"])])]).status_code==200
+    # User 1 (US) keeps 10; the refund and everything by user 2 (CA) are left out, as on Overview.
+    body=ask('Total amount')
+    assert [list(r.values()) for r in body['rows']]==[[10]]==[[refunds.get('/api/metrics/growth').json()['summary']['revenue']]]
+    assert len(body['filters_applied'])==2
+    with closing(sqlite3.connect(refunds.path)) as db:
+        assert db.execute(body['sql']).fetchall()==[(10,)]  # The SQL shown is the SQL that ran.
+    assert ask('Total amount',apply_filters=False)['rows'][0]['sum_amount']==1115
+    # A question about the filtered column is answered in full, and says so.
+    body=ask('Sales by state')
+    assert {r['dimension'] for r in body['rows']}>={"it's refunded"}
+    assert 'sales.state was not applied' in body['explanation']
+
+
+def test_a_mistyped_future_date_does_not_become_today(client,database):
+    with closing(sqlite3.connect(database)) as db:
+        db.executescript("""CREATE TABLE orders(order_id INTEGER PRIMARY KEY,user_id INTEGER REFERENCES users,order_timestamp TEXT,revenue REAL);
+          INSERT INTO orders VALUES(1,1,'2026-01-04',7)""")
+        db.commit()
+    before={url:client.get(url).json() for url in (*URLS,'/api/metrics/growth')}
+    assert client.get('/api/metrics/filters').json()=={'filters':[],'warnings':[]}
+    with closing(sqlite3.connect(database)) as db:
+        db.executescript("""INSERT INTO events VALUES(9,1,'app_open','2099-01-01T00:00:00',1);INSERT INTO sessions VALUES(9,1,'2099-01-01T00:00:00','2099-01-01T01:00:00');
+          INSERT INTO orders VALUES(2,1,'2099-01-01',900)""")
+        db.commit()
+    assert {url:client.get(url).json() for url in before}==before
+    warnings=client.get('/api/metrics/filters').json()['warnings']
+    assert warnings[0]=='1 future date in events.event_timestamp ignored.' and len(warnings)==3
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("UPDATE users SET signup_date='2099-01-01' WHERE user_id=2")
+        db.commit()
+    cohorts=client.get('/api/metrics/retention').json()['cohorts']
+    assert [c['cohort'] for c in cohorts]==['2026-01-01']
+
+
+def test_data_that_is_all_in_the_future_is_kept(client,database):
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("UPDATE events SET event_timestamp=REPLACE(event_timestamp,'2026','2096')")
+        db.commit()
+    assert client.get('/api/metrics/activity').json()['summary']['latest_mau']==2

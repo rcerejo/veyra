@@ -38,6 +38,8 @@ def rows(body):
 @pytest.mark.parametrize('question,expected',[
     ('Top 2 customers by revenue',[[4,500],[1,30]]),
     ('top two customers by number of orders',[[1,2],[3,2]]),
+    # Customer 4 has no country, which is not US.
+    ('Top 5 customers by revenue excluding US',[[4,500],[3,30]]),
     ('Top 5 US customers by revenue',[[1,30],[2,30]]),
     ('Top 5 customers in the US by revenue in February 2026',[[2,30],[1,20]]),
     # A customer without a country is not a winning country.
@@ -70,7 +72,6 @@ def test_answers(ask,question,expected):
     'Which country is best?',
     'Top 5 customers by revenue and orders',
     'Top 5 customers by revenue or orders',
-    'Top 5 customers by revenue excluding US',
     'Top 5 customers by revenue for vip members',
     'Top 5 customers by happiness',
     'Top 0 customers by revenue',

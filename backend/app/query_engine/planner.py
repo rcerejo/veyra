@@ -58,7 +58,7 @@ def _month_window(text: str) -> tuple[str, str, str] | None:
     ):
         # "How many users may have churned?" uses the verb, not the month.
         return None
-    year = int(match.group(2) or 2026)
+    year = int(match.group(2) or date.today().year)  # The service supplies the year the data holds.
     month = MONTHS[month_name]
     start = date(year, month, 1)
     end = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)

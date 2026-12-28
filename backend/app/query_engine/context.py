@@ -31,7 +31,7 @@ PROSE=RESERVED|set('''what which who when why how was were did does do have has 
     exist existing row record data instance amount all common popular ranked make made makes come came bring brings brought get got us'''.split())
 # Everyday names for the same kind of thing. Used only when a word is absent from the
 # schema and exactly one table answers to a sibling; the reading is always reported.
-SYNONYMS=[{'customer','client'},{'order','purchase'},{'product','item'},{'employee','staff','worker'},
+SYNONYMS=[{'customer','client','user'},{'order','purchase'},{'product','item'},{'employee','staff','worker'},
     {'company','organization','organisation','business'},{'supplier','vendor'},{'invoice','bill'}]
 _lock=threading.Lock()
 
@@ -138,7 +138,7 @@ class ContextStore:
     def dashboard_adapter(self,adapter,catalog):
         """The connected database as the dashboards read it."""
         saved=self.load(adapter.path,catalog)
-        return MappedAdapter(adapter.path,saved.mappings) if saved.mappings and not saved.stale else adapter
+        return MappedAdapter(adapter.path,[] if saved.stale else saved.mappings)
 
     def overview(self,adapter,catalog):
         """Everything Schema Explorer shows, including which tables need a date choice."""

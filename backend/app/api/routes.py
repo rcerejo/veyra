@@ -17,7 +17,7 @@ from app.query_engine.context import ContextConflict, ContextError, ContextStore
 from app.schemas.context import ContextUpdate, DatasetContext
 from app.schemas.query import ClarificationResponse, QueryRequest, QueryResponse
 from app.schemas.database import CombineDatabases, DatabaseInfo, DatabaseList, DatabaseSelection
-from app.database.mapping import MappedAdapter, filter_notes, quoted
+from app.database.mapping import filter_notes, quoted
 from app.database.combine import DatabaseCombiner
 from app.schemas.metrics import ActivityMetrics, MetricDefinition
 from app.metrics.retention import retention
@@ -116,7 +116,7 @@ def _dashboard_adapter(settings: Settings) -> SQLiteAdapter:
 @router.get("/metrics/filters")
 def dashboard_filters(settings: Settings = Depends(get_settings)) -> dict:
     adapter = _dashboard_adapter(settings)
-    return {"filters": filter_notes(adapter.mappings.values()) if isinstance(adapter, MappedAdapter) else []}
+    return {"filters": filter_notes(adapter.mappings.values()), "warnings": adapter.warnings}
 
 
 @router.get("/values")

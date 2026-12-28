@@ -38,6 +38,8 @@ def ask(client, database):
     ("What is total revenue from mobile users?", [[105]]),
     ("Show total revenue by country for mobile users", [["US", 105]]),
     ("Count users by country for mobile devices", [["US", 2]]),
+    ("Show users by country for mobile devices", [["US", 2]]),
+    ("Show total revenue by country excluding US", [["CA", 20]]),
     ("Total revenue from us users", [[105]]),
     ("How many users do we have?", [[3]]),
     ("Show daily active users in January 2026", [["2026-01-03", 2], ["2026-01-04", 1]]),
@@ -50,10 +52,8 @@ def test_conditions_are_applied(ask, question, expected):
 
 
 @pytest.mark.parametrize("question", [
-    "Show total revenue by country excluding US",
     "Show revenue by country and gender",
     "Total revenue for us",
-    "Show users by country for mobile devices",
     "How much revenue did we make last month in Canada?",
     "Total revenue in March 2026 and April 2026",
     "Total revenue not in March 2026",
