@@ -37,6 +37,12 @@ def test_two_csv_files_become_one_linked_database(send):
     ask = lambda q: [list(r.values()) for r in send.client.post('/api/query', json={'question': q}).json()['rows']]
     assert ask('total by country') == [['US', 1220.5], [None, -5.25]]
     assert ask('how many customers never ordered') == [[1]]
+    # A column named total is not only the word for adding up.
+    assert ask('top 5 customers by total') == [[1, 1220.5], [3, -5.25]]
+    assert ask('median total') == [[20]]
+    assert ask('average total per customer') == [[405.0833, 1215.25, 3]]
+    assert ask('total orders') == [[3]]
+    assert ask('total growth month over month') == [['2025-03', 1220.5, None], ['2025-04', -5.25, -100.43]]
 
 
 def test_what_could_be_misread_is_reported_and_left_as_text(send):

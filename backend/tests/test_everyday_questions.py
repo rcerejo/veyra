@@ -188,3 +188,14 @@ def test_questions_with_a_dashboard_are_pointed_there(shop):
 def test_headings_are_readable(shop):
     assert shop('amount by country')['labels'] == {'dimension': 'Country', 'sum_amount': 'Total amount'}
     assert shop('orders by month')['labels'] == {'dimension': 'Month', 'record_count': 'Number of orders'}
+
+
+def test_a_condition_the_data_cannot_express_is_never_dropped(shop):
+    from app.database.schema import SchemaCatalog
+    from app.database.sqlite import SQLiteAdapter
+    from app.query_engine.everyday import plan_question
+    adapter = SQLiteAdapter(shop.path)
+    catalog = SchemaCatalog(adapter.discover_schema(), adapter.profile_values(sample_limit=50))
+    changed = [q + extra for q, _ in ANSWERS for extra in (' for left-handed people', ' in Paris', ' excluding weekends', ' if they churned', ' except the largest')]
+    changed += [f'estimated {q}' for q, _ in ANSWERS]
+    assert [q for q in changed if plan_question(q, catalog).result.sql] == []

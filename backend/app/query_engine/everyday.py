@@ -5,7 +5,8 @@ into parts ("average orders per user" is a count of orders and a count of users)
 part is planned by plan_compositional, which refuses any word it cannot account for. Every
 reading that a person could have meant differently is reported with the answer.
 """
-from dataclasses import dataclass, field
+from copy import copy
+from dataclasses import dataclass, field, replace
 import re
 
 import sqlglot
@@ -84,14 +85,47 @@ def between_dates(question, readings):
     return re.sub(rf'\bbetween {day} and {day}\b', rewrite, question, flags=re.I)
 
 
-def plan_question(question, catalog, today=None, depth=0):
+def plan_question(question, catalog, today=None):
+    answer = _plan(question, catalog, today)
+    if answer.result.sql is None and re.search(r'\btotal\b', question, re.I):
+        return total_column(question, catalog, today) or answer
+    return answer
+
+
+def total_column(question, catalog, today):
+    """Read "total" as the column of that name, as in "top 5 customers by total".
+
+    Planned under a stand-in name, because "total" on its own also means "add up".
+    """
+    from app.query_engine.compositional import numeric_fields
+    holders = [t for t in catalog.tables if any(phrase(c.name) == 'total' for c in numeric_fields(catalog, t))]
+    taken = {w for t in catalog.tables.values() for n in (t.name, *[c.name for c in t.columns]) for w in tokens(n)}
+    stand_in = next((w for w in ('amount', 'revenue', 'spend', 'sale') if w not in taken), None)
+    if len(holders) != 1 or stand_in is None or re.search(rf'\b{stand_in}s?\b', question, re.I):
+        return None
+    table = catalog.tables[holders[0]]
+    real = next(c.name for c in table.columns if phrase(c.name) == 'total')
+    other = copy(catalog)
+    other.tables = {**catalog.tables, table.name: replace(table, columns=type(table.columns)(replace(c, name=stand_in) if c.name == real else c for c in table.columns))}
+    answer = _plan(re.sub(r'\btotal\b', stand_in, question, flags=re.I), other, today)
+    if answer.result.sql is None:
+        return None
+    swap = lambda model: type(model).model_validate_json(model.model_dump_json().replace(f'"column":"{stand_in}"', f'"column":"{real}"'))
+    plan = swap(answer.result.plan)
+    sql = compile_query(plan.composition) if plan.composition else answer.result.sql.replace(f'"{stand_in}"', f'"{real}"')
+    said = lambda text: re.sub(rf'\b{stand_in}\b', 'total', str(text), flags=re.I)
+    return Answer(SemanticResult(plan=plan, sql=sql), [('total', f'{table.name}.{real}'), *[(said(p), said(m)) for p, m in answer.readings if stand_in != p]],
+        [swap(p) for p in answer.parts], {k: said(v) for k, v in answer.labels.items()})
+
+
+def _plan(question, catalog, today=None, depth=0):
     """Plan a question as asked, else reworded, else built from parts."""
     readings = []
     asked = between_dates(country_names(tidy(question), catalog, readings), readings)
-    inner = lambda text: plan_question(text, catalog, today, depth + 1)
+    inner = lambda text: _plan(text, catalog, today, depth + 1)
     if depth < 3:
         # These read differently from their literal grouping or row order, so they come first.
-        for form in (per_each, latest):
+        for form in (total_rows, per_each, latest):
             try:
                 answer = form(asked.rstrip('?.! '), catalog, inner)
             except CoverageError as exc:
@@ -113,6 +147,16 @@ def plan_question(question, catalog, today=None, depth=0):
                 answer.readings = [*dict.fromkeys([*readings, *answer.readings])]
                 return answer
     return Answer(direct, readings)
+
+
+def total_rows(text, catalog, inner):
+    """"Total orders" counts orders, even where orders has a column named total."""
+    match = re.fullmatch(LEAD + r'total (?:number of |count of )?(\w+)(.*)', text, re.I)
+    table = match and table_named(match[1], catalog)
+    if not table or not any(phrase(c.name) == 'total' for c in catalog.tables[table].columns):
+        return None
+    answer = inner(f'how many {match[1]}{match[2]}')
+    return ask(f'total {match[1]}', f'the number of {phrase(table)}', answer) if answer.result.sql else None
 
 
 def typical_value(text, catalog, inner):

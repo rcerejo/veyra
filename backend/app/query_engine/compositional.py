@@ -233,6 +233,23 @@ def compile_query(plan):
             op={'gt':'>','gte':'>=','lt':'<','lte':'<=','eq':'='}[comparison.operator]
             conditions.append(f'JULIANDAY({field_sql(comparison.left)}) {op} JULIANDAY({field_sql(comparison.right)})')
             predicates.append(f'JULIANDAY({field_sql(comparison.right)}) IS NOT NULL')
+        if len(related.correlations)==1 and not related.timestamps:
+            # One set of keys, worked out once. A lookup per row would time out on large tables without an index.
+            a,b=related.correlations[0]
+            key,owner=(b,a) if a.table==plan.entity else (a,b)
+            found=inner.replace('SELECT 1',f'SELECT {field_sql(key)}',1)
+            if conditions[1:]:
+                found+=' WHERE '+' AND '.join(conditions[1:])
+            absent=related.negated
+            if related.count_operator:
+                op={'gt':'>','gte':'>=','lt':'<','lte':'<=','eq':'='}[related.count_operator]
+                n=int(related.count_value)
+                # A row with nothing related counts as 0, and it is not among the keys.
+                absent={'>':0>n,'>=':0>=n,'<':0<n,'<=':0<=n,'=':n==0}[op]
+                found+=f" GROUP BY {field_sql(key)} HAVING {'NOT ' if absent else ''}COUNT(*) {op} {n}"
+            member=f'{field_sql(owner)} IN ({found})'
+            predicates.append(f'NOT COALESCE({member}, 0)' if absent else member)
+            continue
         if related.count_operator:
             op={'gt':'>','gte':'>=','lt':'<','lte':'<=','eq':'='}[related.count_operator]
             predicates.append('('+inner.replace('SELECT 1','SELECT COUNT(*)',1)+' WHERE '+' AND '.join(conditions)+f') {op} {int(related.count_value)}')
