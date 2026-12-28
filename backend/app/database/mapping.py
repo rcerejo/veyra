@@ -10,6 +10,7 @@ import sqlite3
 
 from app.database.adapter import ColumnInfo, TableInfo
 from app.database.sqlite import SQLiteAdapter
+from app.schemas.context import TableMapping
 from app.query_engine.naming import is_date_name, is_identifier, tokens
 
 
@@ -74,11 +75,55 @@ def quoted(name):
     return '"' + name.replace('"', '""') + '"'
 
 
+def condition(filters):
+    """SQL that is true for the rows to use. Empty cells are matched only when asked for."""
+    parts = []
+    for item in filters:
+        column = quoted(item.column)
+        listed = ', '.join("'" + v.replace("'", "''") + "'" for v in item.values if v is not None)
+        chosen = f'COALESCE(CAST({column} AS TEXT) IN ({listed}), 0)' if listed else '0'
+        if None in item.values:
+            chosen = f'({chosen} OR {column} IS NULL)'
+        parts.append(chosen if item.keep == 'only' else f'NOT {chosen}')
+    return ' AND '.join(parts)
+
+
+def filter_notes(mappings):
+    """What the dashboards leave out, in words, to show beside their numbers."""
+    notes = []
+    for mapping in mappings:
+        for item in mapping.filters:
+            values = ', '.join('(empty)' if v is None else v for v in item.values)
+            notes.append(f"{BY_NAME[mapping.role].label}: {'only' if item.keep == 'only' else 'leaving out'} {item.column} = {values}")
+    return notes
+
+
+LINKED = ('events', 'sessions', 'orders', 'experiment_assignments')
+
+
 class MappedAdapter(SQLiteAdapter):
     def __init__(self, path, mappings) -> None:
         super().__init__(path)
         self.mappings = {m.role: m for m in mappings}
         self._physical = {t.name: t for t in SQLiteAdapter(path).discover_schema()}
+        users = self.mappings.get('users')
+        self._left_out = None
+        if users and users.filters:
+            # Leaving out a person (a test account, say) leaves out everything they did.
+            # IDs missing from the users table altogether are not affected.
+            person, source, kept = quoted(users.columns['user_id']), f'main.{quoted(users.table)}', condition(users.filters)
+            self._left_out = f'(SELECT {person} FROM {source} WHERE {person} IS NOT NULL AND NOT ({kept}) AND {person} NOT IN (SELECT {person} FROM {source} WHERE {person} IS NOT NULL AND {kept}))'
+            for role in LINKED:
+                table = self._physical.get(role)
+                if role not in self.mappings and table and any(c.name == 'user_id' for c in table.columns):
+                    self.mappings[role] = TableMapping(role=role, table=role, columns={'user_id': 'user_id'})
+
+    def _where(self, mapping):
+        parts = [condition(mapping.filters)] if mapping.filters else []
+        if self._left_out and mapping.role in LINKED:
+            person = quoted(mapping.columns['user_id'])
+            parts.append(f'({person} IS NULL OR {person} NOT IN {self._left_out})')
+        return f" WHERE {' AND '.join(parts)}" if parts else ''
 
     def _columns(self, mapping):
         """(name shown to the dashboards, stored column) for one mapped table."""
@@ -96,7 +141,7 @@ class MappedAdapter(SQLiteAdapter):
             connection.execute('PRAGMA query_only = OFF')  # The file itself is opened read-only.
             for mapping in self.mappings.values():
                 parts = [f"{FORMATS[mapping.formats.get(name, 'iso')].format(quoted(column.name))} AS {quoted(name)}" for name, column in self._columns(mapping)]
-                connection.execute(f"CREATE TEMP VIEW {quoted(mapping.role)} AS SELECT {', '.join(parts)} FROM main.{quoted(mapping.table)}")
+                connection.execute(f"CREATE TEMP VIEW {quoted(mapping.role)} AS SELECT {', '.join(parts)} FROM main.{quoted(mapping.table)}{self._where(mapping)}")
             connection.execute('PRAGMA query_only = ON')
         except Exception:
             connection.close()
@@ -129,12 +174,20 @@ def check_mappings(mappings, adapter):
         absent = [f.label for f in role.fields if f.required and f.name not in mapping.columns]
         if absent:
             raise MappingError(f'{role.label}: choose a column for {", ".join(absent)}.')
+        for item in mapping.filters:
+            if item.column not in physical[mapping.table]:
+                raise MappingError(f'{mapping.table} has no column named {item.column}.')
+        if len({item.column for item in mapping.filters}) < len(mapping.filters):
+            raise MappingError(f'{role.label}: use each column in one filter only.')
+        kept = f' AND {condition(mapping.filters)}' if mapping.filters else ''
+        if kept and not adapter.execute_readonly(f'SELECT 1 FROM {quoted(mapping.table)} WHERE 1{kept} LIMIT 1', 1, 8)[1]:
+            raise MappingError(f'{role.label}: these filters leave no rows in {mapping.table}.')
         formats = {}
         for name, column in mapping.columns.items():
             kind = fields[name].kind
             if kind not in ('date', 'number'):
                 continue
-            source = f'{quoted(column)} AS value FROM {quoted(mapping.table)} WHERE {quoted(column)} IS NOT NULL LIMIT 1000'
+            source = f'{quoted(column)} AS value FROM {quoted(mapping.table)} WHERE {quoted(column)} IS NOT NULL{kept} LIMIT 1000'
             rows = adapter.execute_readonly(f'SELECT typeof({quoted(column)}) AS kind, DATE({quoted(column)}) IS NOT NULL AS dated, {source}', 1000, 5)[1]
             where = f'{mapping.table}.{column}'
             if kind == 'number' and any(r['kind'] not in ('integer', 'real') for r in rows):
@@ -153,7 +206,7 @@ def check_mappings(mappings, adapter):
         count = one('SELECT COUNT(user_id) AS n, COUNT(DISTINCT user_id) AS people FROM users')
         if count['n'] != count['people']:
             raise MappingError(f"{changed['users'].table}.{changed['users'].columns['user_id']} repeats: {count['n']:,} rows for {count['people']:,} people. The users table needs one row per person.")
-    for role in ('events', 'sessions', 'orders', 'experiment_assignments'):
+    for role in LINKED:
         if not ({'users', role} & changed.keys()) or 'user_id' not in available.get(role, ()) or 'user_id' not in available.get('users', ()):
             continue
         match = one(f'SELECT COUNT(*) AS n, COUNT(u.user_id) AS known FROM (SELECT user_id FROM {role} WHERE user_id IS NOT NULL LIMIT 1000) f LEFT JOIN users u ON u.user_id=f.user_id')
@@ -185,8 +238,8 @@ def describe_roles(tables, mappings):
         own = {c.name for c in physical[role.name].columns} if role.name in physical else set()
         complete = {f.name for f in role.fields if f.required} <= own
         guess = None
-        if role.name not in mapped and not complete:
-            guess = suggest(role, tables, people)
+        if role.name not in mapped:
+            guess = {'table': role.name, 'columns': {f.name: f.name for f in role.fields if f.name in own}} if complete else suggest(role, tables, people)
         if role.name == 'users' and people is None:
             people = role.name if complete else guess['table'] if guess else None
         found.append({'role': role.name, 'label': role.label, 'used_for': role.used_for,

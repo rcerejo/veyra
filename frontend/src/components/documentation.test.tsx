@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { DashboardRole, DatasetContext, SchemaTable } from '../types/api'
+import type { DashboardRole, DatasetContext, RowFilter, SchemaTable } from '../types/api'
 import { DateDefaults, DocumentationPanel } from './Documentation'
 import { DashboardData } from './DashboardData'
 import { MetricProblem } from './MetricProblem'
+import { RowFilters } from './RowFilters'
 import { startingMapping, withMapping } from './mappingDraft'
 import { documentationTemplate, mergeDocumentation, parseCsv, withNote } from './documentationFile'
 
@@ -14,11 +15,19 @@ const context: DatasetContext = { database: 'uploads/shop.db', fingerprint: 'f',
 
 describe('dashboard tables', () => {
   const role: DashboardRole = { role: 'users', label: 'Users', used_for: 'Retention', status: 'missing', suggestion: { table: 'sales', columns: { user_id: 'gmv' } }, fields: [{ name: 'user_id', label: 'User ID', required: true, used_for: '' }] }
+  const filter: RowFilter = { column: 'seg3', keep: 'except', values: [null, 'x'] }
   it('opens with a guess that is marked as one, until a choice is saved', () => {
-    expect(startingMapping(role, context)).toEqual({ table: 'sales', columns: { user_id: 'gmv' }, guessed: true })
-    const saved = withMapping(withMapping(context, { role: 'users', table: 'a', columns: {} }), { role: 'users', table: 'sales', columns: { user_id: 'seg3' } })
-    expect(saved.mappings).toEqual([{ role: 'users', table: 'sales', columns: { user_id: 'seg3' } }])
-    expect(startingMapping(role, saved)).toMatchObject({ columns: { user_id: 'seg3' }, guessed: false })
+    expect(startingMapping(role, context)).toEqual({ table: 'sales', columns: { user_id: 'gmv' }, filters: [], guessed: true })
+    const saved = withMapping(withMapping(context, { role: 'users', table: 'a', columns: {}, filters: [] }), { role: 'users', table: 'sales', columns: { user_id: 'seg3' }, filters: [filter] })
+    expect(saved.mappings).toEqual([{ role: 'users', table: 'sales', columns: { user_id: 'seg3' }, filters: [filter] }])
+    expect(startingMapping(role, saved)).toMatchObject({ columns: { user_id: 'seg3' }, filters: [filter], guessed: false })
+  })
+  it('does not call an automatic match a guess, and offers filters for it', () => {
+    const found: DashboardRole = { ...role, status: 'found' }
+    expect(startingMapping(found, context).guessed).toBe(false)
+    const html = renderToStaticMarkup(<RowFilters table={tables[0]} people filters={[filter]} onChange={() => undefined}/>)
+    expect(html).toContain('Leave out rows where')
+    expect(html).toContain('left out too')
   })
   it('shows what is missing and links errors to the place that fixes them', () => {
     expect(renderToStaticMarkup(<DashboardData tables={tables} context={{ ...context, roles: [role] }} busy={false} onSave={async () => true}/>)).toContain('Not found yet')

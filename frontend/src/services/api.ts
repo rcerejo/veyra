@@ -27,6 +27,8 @@ export const api = {
     const suffix = params.size ? `?${params}` : ''
     return request<ActivityMetrics>(`/api/metrics/activity${suffix}`)
   },
+  dashboardFilters: () => request<{ filters: string[] }>('/api/metrics/filters'),
+  columnValues: (table: string, column: string) => request<{ values: { value: string | null; rows: number }[]; too_many: boolean }>(`/api/values?${new URLSearchParams({ table, column })}`),
   eventNames: () => request<{ events: string[] }>('/api/metrics/events'),
   metricDefinitions: () => request<MetricDefinition[]>('/api/metrics/definitions'),
   databases: () => request<{ databases: DatabaseInfo[] }>('/api/databases'),

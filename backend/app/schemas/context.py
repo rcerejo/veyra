@@ -37,12 +37,21 @@ class DateDefault(BaseModel):
     column: str = Field(min_length=1, max_length=128)
 
 
+class RowFilter(BaseModel):
+    """Keep only, or leave out, rows holding these stored values. None is an empty cell."""
+    model_config = ConfigDict(extra='forbid')
+    column: str = Field(min_length=1, max_length=128)
+    keep: Literal['only', 'except']
+    values: list[str | None] = Field(min_length=1, max_length=50)
+
+
 class TableMapping(BaseModel):
     """Which stored table and columns a dashboard table such as users is read from."""
     model_config = ConfigDict(extra='forbid')
     role: str = Field(min_length=1, max_length=40)
     table: str = Field(min_length=1, max_length=128)
     columns: dict[str, str] = Field(max_length=20)
+    filters: list[RowFilter] = Field(default_factory=list, max_length=5)
     # How each date is stored. Worked out from the data on save; a client's value is ignored.
     formats: dict[str, Literal['iso', 'unix', 'unix_ms']] = Field(default_factory=dict)
 

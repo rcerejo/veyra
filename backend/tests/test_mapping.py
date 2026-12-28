@@ -118,3 +118,99 @@ def test_missing_events_are_named(client,database):
     with closing(sqlite3.connect(database)) as db:
         db.executescript('CREATE TABLE experiments(experiment_id,experiment_name);CREATE TABLE experiment_assignments(experiment_id,user_id,variant,assigned_at)')
     assert 'Choose one of: app_open' in client.get('/api/experiments').json()['detail']
+
+
+SALES={'user_id':'cust','order_timestamp':'sold_on','revenue':'amount'}
+
+
+def with_filters(client,mappings):
+    current=client.get('/api/context').json()
+    return client.post('/api/context',json={k:current[k] for k in ('database','fingerprint','version','terms','notes','dates')}
+        |{'mappings':[{'role':r,'table':t,'columns':c,'filters':[{'column':a,'keep':k,'values':v} for a,k,v in f]} for r,t,c,f in mappings]})
+
+
+@pytest.fixture
+def refunds(shop):
+    with closing(sqlite3.connect(shop.path)) as db:
+        db.executescript("""ALTER TABLE sales ADD COLUMN state TEXT;ALTER TABLE sales ADD COLUMN test INTEGER;
+          INSERT INTO sales(cust,sold_on,amount) VALUES(2,'2026-01-04',100),(2,'2026-01-04',1000);
+          UPDATE sales SET state=CASE amount WHEN 10 THEN 'paid' WHEN 5 THEN 'it''s refunded' WHEN 100 THEN 'Paid' END, test=amount=5;""")
+        db.commit()
+    return shop
+
+
+@pytest.mark.parametrize('filters,revenue',[
+    ([],1115),
+    ([('state','only',['paid'])],10),
+    ([('state','only',['paid','Paid'])],110),
+    ([('state','only',['paid',None])],1010),
+    # Empty cells are kept unless they are left out by name.
+    ([('state','except',["it's refunded"])],1110),
+    ([('state','except',["it's refunded",None])],110),
+    ([('test','except',['1'])],1110),
+    ([('state','only',['paid','Paid']),('test','only',['0'])],110),
+])
+def test_filters_decide_which_orders_count(refunds,filters,revenue):
+    saved=with_filters(refunds,[('users','my customers',USERS,[]),('orders','sales',SALES,filters)])
+    assert saved.status_code==200,saved.json()
+    assert refunds.get('/api/metrics/growth').json()['summary']['revenue']==revenue
+    assert len(refunds.get('/api/metrics/filters').json()['filters'])==len(filters)
+
+
+def test_leaving_out_a_person_leaves_out_what_they_did(shop):
+    everything=[('users','my customers',USERS,[]),('events','activity_log',EVENTS,[]),('orders','sales',SALES,[])]
+    assert with_filters(shop,everything).status_code==200
+    assert shop.get('/api/metrics/activity').json()['summary']['latest_mau']==2
+    everything[0]=('users','my customers',USERS,[('nation','except',['US'])])  # user 1
+    assert with_filters(shop,everything).status_code==200
+    assert shop.get('/api/metrics/activity').json()['summary']['latest_mau']==1
+    assert shop.get('/api/metrics/growth').json()['summary']['revenue']==0
+
+
+def test_people_filters_reach_tables_found_automatically(client,database):
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("INSERT INTO events VALUES(9,77,'x','2026-01-04',1)")  # not in users: kept
+        db.commit()
+    role=next(r for r in client.get('/api/context').json()['roles'] if r['role']=='users')
+    assert role['status']=='found' and role['suggestion']['columns']['user_id']=='user_id'
+    assert with_filters(client,[('users','users',role['suggestion']['columns'],[('country','only',['CA'])])]).status_code==200
+    body=client.get('/api/metrics/activity').json()
+    assert body['summary']['latest_mau']==2 and body['summary']['sessions_per_user']==1
+
+
+def test_a_filter_can_pick_one_row_per_person(shop):
+    with closing(sqlite3.connect(shop.path)) as db:
+        db.executescript("CREATE TABLE history(id INTEGER,since TEXT,current INTEGER);INSERT INTO history VALUES(1,'2026-01-01',0),(1,'2026-01-01',1),(2,'2026-01-02',1)")
+        db.commit()
+    columns={'user_id':'id','signup_date':'since'}
+    assert 'one row per person' in with_filters(shop,[('users','history',columns,[])]).json()['detail']
+    assert with_filters(shop,[('users','history',columns,[('current','only',['1'])]),('events','activity_log',EVENTS,[])]).status_code==200
+    assert shop.get('/api/metrics/activity').json()['summary']['latest_mau']==2  # user 1 is still a current person
+
+
+def test_unusable_filters_are_refused(refunds):
+    save=lambda filters: with_filters(refunds,[('orders','sales',SALES,filters)])
+    assert 'leave no rows' in save([('state','only',['typo'])]).json()['detail']
+    assert 'no column' in save([('nope','only',['x'])]).json()['detail']
+    assert 'one filter only' in save([('state','only',['paid']),('state','except',['x'])]).json()['detail']
+    assert save([('state','only',[])]).status_code==422
+
+
+def test_new_data_does_not_block_unrelated_edits(refunds):
+    assert with_filters(refunds,[('orders','sales',SALES,[('state','only',['paid'])])]).status_code==200
+    with closing(sqlite3.connect(refunds.path)) as db:
+        db.execute("DELETE FROM sales WHERE state='paid'")
+        db.commit()
+    current=refunds.get('/api/context').json()
+    body={k:current[k] for k in ('database','fingerprint','version','terms','dates','mappings')}|{'notes':[{'table':'sales','text':'Orders'}]}
+    assert refunds.post('/api/context',json=body).status_code==200
+
+
+def test_values_to_choose_from(refunds):
+    get=lambda column,table='sales': refunds.get('/api/values',params={'table':table,'column':column})
+    assert get('state').json()=={'values':[{'value':None,'rows':1},{'value':'Paid','rows':1},{'value':"it's refunded",'rows':1},{'value':'paid','rows':1}],'too_many':False}
+    assert get('nope').status_code==422 and get('name','sqlite_master').status_code==422
+    with closing(sqlite3.connect(refunds.path)) as db:
+        db.executemany('INSERT INTO sales(state) VALUES(?)',[(str(i),) for i in range(60)])
+        db.commit()
+    assert get('state').json()=={'values':[],'too_many':True}

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { EventOptions } from '../components/EventNames'
 import { useEventNames } from '../services/eventNames'
 import { ExperimentPlanning } from '../components/ExperimentPlanning'
+import { AppliedFilters } from '../components/AppliedFilters'
 import { MetricProblem } from '../components/MetricProblem'
 
 interface Experiment {
@@ -39,6 +40,7 @@ export function ExperimentationLab() {
     return () => controller.abort()
   }, [allocation, metric])
   return <main className="mx-auto max-w-6xl px-6 py-10 lg:px-10"><div className="text-xs uppercase tracking-widest text-accent">Experimentation Lab</div><h1 className="mt-3 text-3xl font-semibold">Compare outcomes after assignment.</h1><p className="mt-3 text-sm leading-6 text-slate-400">{metric.event} conversion within {metric.days} × 24 hours of assignment, counted once per user. Only users with a full observation window are eligible. Data completeness is inferred from the latest event.</p>
+    <AppliedFilters/>
     <form className="mt-5 flex flex-wrap items-end gap-3" onSubmit={e => { e.preventDefault(); setMetric({ event: event.trim(), days }) }}><label className="text-sm text-slate-400">Conversion event<EventOptions id="experiment-events" names={eventNames}/><input required list="experiment-events" maxLength={100} value={event} onChange={e => setEvent(e.target.value)} className="mt-1 block rounded-lg border border-white/10 bg-panel p-2"/></label><label className="text-sm text-slate-400">Window in days<input required type="number" min={1} max={90} value={days} onChange={e => setDays(Number(e.target.value))} className="mt-1 block w-24 rounded-lg border border-white/10 bg-panel p-2"/></label><button className="rounded-lg bg-accent px-4 py-2 text-ink">Analyze</button></form>
     <p className="mt-3 text-xs leading-5 text-slate-400">Two-sided pooled proportion z-test; approximate 95% interval for the absolute rate difference. Inference requires at least 10 converted and 10 non-converted users per group. Results assume independent randomized assignments and a fixed analysis point; randomization and repeated testing are not verified here.</p>
     <label className="mt-5 block text-sm text-slate-400">Planned treatment allocation (applies to all displayed experiments)<select className="ml-3 rounded-lg border border-white/10 bg-panel p-2" value={allocation} onChange={event => setAllocation(event.target.value)}><option value="">Not specified</option><option value="0.5">50% treatment / 50% control</option><option value="0.1">10% treatment / 90% control</option><option value="0.9">90% treatment / 10% control</option></select></label><p className="mt-2 text-xs text-slate-400">Choose the allocation planned before the experiment. The balance check uses all assignments and flags a mismatch at p &lt; 0.001.</p>

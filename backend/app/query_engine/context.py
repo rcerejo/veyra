@@ -86,7 +86,7 @@ class ContextStore:
             saved=saved.model_copy(update={
                 'notes':[n for n in saved.notes if n.table in catalog.tables and (n.column is None or (n.table,n.column) in columns)],
                 'dates':[d for d in saved.dates if (d.table,d.column) in columns],
-                'mappings':[m for m in saved.mappings if all((m.table,c) in columns for c in m.columns.values())]})
+                'mappings':[m for m in saved.mappings if all((m.table,c) in columns for c in [*m.columns.values(),*[f.column for f in m.filters]])]})
         return saved.model_copy(update={'database':name,'stale':stale,'fingerprint':current})
 
     def save(self,adapter,catalog,update):
@@ -101,7 +101,10 @@ class ContextStore:
         check_notes(update.notes,catalog)
         check_dates(update.dates,catalog,adapter)
         try:
-            mappings=check_mappings(update.mappings,adapter) if update.mappings else []
+            # An unchanged choice was checked when it was made; new data must not block other edits.
+            before=self._reviewed(adapter,catalog)
+            same=lambda items:[m.model_dump(exclude={'formats'}) for m in items]
+            mappings=before if same(before)==same(update.mappings) else check_mappings(update.mappings,adapter)
         except MappingError as exc:
             raise ContextError(str(exc)) from exc
         with _lock:
@@ -124,6 +127,13 @@ class ContextStore:
                 Path(temporary).unlink(missing_ok=True)
         return saved
 
+
+    def _reviewed(self,adapter,catalog):
+        try:
+            saved=self.load(adapter.path,catalog)
+        except ContextError:
+            return []
+        return [] if saved.stale else saved.mappings
 
     def dashboard_adapter(self,adapter,catalog):
         """The connected database as the dashboards read it."""

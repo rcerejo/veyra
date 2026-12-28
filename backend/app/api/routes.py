@@ -17,6 +17,7 @@ from app.query_engine.context import ContextConflict, ContextError, ContextStore
 from app.schemas.context import ContextUpdate, DatasetContext
 from app.schemas.query import ClarificationResponse, QueryRequest, QueryResponse
 from app.schemas.database import CombineDatabases, DatabaseInfo, DatabaseList, DatabaseSelection
+from app.database.mapping import MappedAdapter, filter_notes, quoted
 from app.database.combine import DatabaseCombiner
 from app.schemas.metrics import ActivityMetrics, MetricDefinition
 from app.metrics.retention import retention
@@ -110,6 +111,23 @@ def _dashboard_adapter(settings: Settings) -> SQLiteAdapter:
         return ContextStore(settings.database_path).dashboard_adapter(adapter, SchemaCatalog(adapter.discover_schema()))
     except ContextError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/metrics/filters")
+def dashboard_filters(settings: Settings = Depends(get_settings)) -> dict:
+    adapter = _dashboard_adapter(settings)
+    return {"filters": filter_notes(adapter.mappings.values()) if isinstance(adapter, MappedAdapter) else []}
+
+
+@router.get("/values")
+def column_values(table: str = Query(max_length=128), column: str = Query(max_length=128), settings: Settings = Depends(get_settings)) -> dict:
+    """The distinct values of one column, to choose from. Columns with too many are declined."""
+    adapter = _active_adapter(settings)
+    if (table, column) not in {(t.name, c.name) for t in adapter.discover_schema() for c in t.columns}:
+        raise HTTPException(status_code=422, detail="This column does not exist in the connected database.")
+    name = quoted(column)
+    rows = adapter.execute_readonly(f"SELECT CAST({name} AS TEXT) AS value, COUNT(*) AS rows FROM {quoted(table)} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 51", 51, 8)[1]
+    return {"values": rows[:50] if len(rows) <= 50 else [], "too_many": len(rows) > 50}
 
 
 @router.get("/metrics/events")

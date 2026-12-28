@@ -33,7 +33,9 @@ The dashboards calculate from fixed tables (`users`, `events`, `sessions`, `orde
 - Matches guessed from names are offered in the form but do nothing until someone saves them.
 - Saving is refused when it would give wrong numbers: a missing required column, text in place of an amount, unreadable dates, a users table with repeated IDs, or tables whose user IDs never match. Dates may be ISO text or Unix seconds or milliseconds.
 - Choices are stored, versioned and paused with the vocabulary. After a schema change, choices that point at removed columns are dropped from the review.
-- Not covered: row filters (such as only paid orders), joining several tables into one, renaming experiment groups, and choosing the event that counts as activation (`purchase`).
+- Each table can use only, or leave out, rows holding chosen values of up to five columns. Empty cells count as a value and are kept unless left out. Leaving out a person also leaves out their events, sessions, orders and assignments; IDs that are not in the users table are unaffected. Active filters are shown on every dashboard page. Ask Veyra does not apply them.
+- A saved choice is checked when it changes, not again when other notes are edited, so later data cannot block unrelated edits.
+- Not covered: filters by number range or date, joining several tables into one, renaming experiment groups, and choosing the event that counts as activation (`purchase`).
 
 ## Current behavior
 
