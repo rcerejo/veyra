@@ -9,14 +9,12 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from app.database.sqlite import SQLiteAdapter
-from app.metrics.activity import MetricSchemaError
+from app.metrics.activity import MetricSchemaError, require
 
 
 def predict(adapter: SQLiteAdapter) -> dict:
     schema = {t.name:{c.name for c in t.columns} for t in adapter.discover_schema()}
-    for table, fields in {'users':{'user_id','signup_date'},'events':{'user_id','event_timestamp'},'sessions':{'user_id','session_start'}}.items():
-        if not fields <= schema.get(table,set()):
-            raise MetricSchemaError(f'Prediction requires compatible {table} fields')
+    require(schema,{'users':{'user_id','signup_date'},'events':{'user_id','event_timestamp'},'sessions':{'user_id','session_start'}},'Prediction')
     def run(sql):
         _,rows,truncated = adapter.execute_readonly(sql,100000,8)
         if truncated:

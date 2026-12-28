@@ -1,7 +1,7 @@
 from pydantic import BaseModel, Field
 
 from app.database.sqlite import SQLiteAdapter
-from app.metrics.activity import MetricSchemaError
+from app.metrics.activity import require
 
 
 class FunnelRequest(BaseModel):
@@ -11,8 +11,7 @@ class FunnelRequest(BaseModel):
 
 def funnel(adapter: SQLiteAdapter, request: FunnelRequest) -> dict:
     schema = {t.name: {c.name for c in t.columns} for t in adapter.discover_schema()}
-    if not {'user_id', 'event_type', 'event_timestamp'} <= schema.get('events', set()):
-        raise MetricSchemaError('Funnels require events.user_id, event_type, and event_timestamp')
+    require(schema, {'events': {'user_id', 'event_type', 'event_timestamp'}}, 'The funnel')
     if any(not step.strip() for step in request.steps):
         raise ValueError('Funnel steps cannot be blank')
     names = ["'" + step.replace("'", "''") + "'" for step in request.steps]

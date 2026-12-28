@@ -16,8 +16,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => request<Health>('/api/health'),
   context: () => request<DatasetContext>('/api/context'),
-  saveContext: ({ database, fingerprint, version, terms, notes, dates }: DatasetContext) => request<DatasetContext>('/api/context', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ database, fingerprint, version, terms, notes, dates }),
+  saveContext: ({ database, fingerprint, version, terms, notes, dates, mappings }: DatasetContext) => request<DatasetContext>('/api/context', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ database, fingerprint, version, terms, notes, dates, mappings }),
   }),
   schema: () => request<SchemaResponse>('/api/schema'),
   activityMetrics: (start?: string, end?: string) => {
@@ -27,6 +27,7 @@ export const api = {
     const suffix = params.size ? `?${params}` : ''
     return request<ActivityMetrics>(`/api/metrics/activity${suffix}`)
   },
+  eventNames: () => request<{ events: string[] }>('/api/metrics/events'),
   metricDefinitions: () => request<MetricDefinition[]>('/api/metrics/definitions'),
   databases: () => request<{ databases: DatabaseInfo[] }>('/api/databases'),
   sourceSchema: (name: string) => request<SourceSchema>(`/api/databases/schema?${new URLSearchParams({ name })}`),

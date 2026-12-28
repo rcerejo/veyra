@@ -73,7 +73,9 @@ export interface QueryResult {
 export interface Interpretation { phrase: string; meaning: string; source: 'workspace' | 'built_in' }
 export interface ContextTerm { phrase: string; table: string; column: string | null; value: string | null }
 export interface ContextNote { table: string; column: string | null; text: string }
-export interface DatasetContext { database: string; fingerprint: string; version: number; stale: boolean; terms: ContextTerm[]; notes: ContextNote[]; dates: { table: string; column: string }[]; date_choices: { table: string; columns: string[] }[]; database_notes: ContextNote[]; review: { table: string; column: string; reason: string }[] }
+export interface TableMapping { role: string; table: string; columns: Record<string, string> }
+export interface DashboardRole { role: string; label: string; used_for: string; status: 'found' | 'mapped' | 'missing'; suggestion: { table: string; columns: Record<string, string> } | null; fields: { name: string; label: string; required: boolean; used_for: string }[] }
+export interface DatasetContext { mappings: TableMapping[]; roles: DashboardRole[]; database: string; fingerprint: string; version: number; stale: boolean; terms: ContextTerm[]; notes: ContextNote[]; dates: { table: string; column: string }[]; date_choices: { table: string; columns: string[] }[]; database_notes: ContextNote[]; review: { table: string; column: string; reason: string }[] }
 
 export interface Clarification {
   status: 'clarification_required'

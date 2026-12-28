@@ -1,0 +1,242 @@
+"""Present a workspace's own tables under the names the dashboards calculate with.
+
+The dashboards' SQL reads fixed names such as users.signup_date. A mapping creates
+temporary, connection-local views with those names, so formulas stay identical for
+every database and the file itself is never written to.
+"""
+from dataclasses import dataclass, replace
+import re
+import sqlite3
+
+from app.database.adapter import ColumnInfo, TableInfo
+from app.database.sqlite import SQLiteAdapter
+from app.query_engine.naming import is_date_name, is_identifier, tokens
+
+
+class MappingError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Field:
+    name: str
+    label: str
+    kind: str = 'text'  # text, id, date or number
+    required: bool = True
+    used_for: str = ''
+    hints: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Role:
+    name: str
+    label: str
+    used_for: str
+    table_hints: tuple[str, ...]
+    fields: tuple[Field, ...]
+
+
+PEOPLE = ('user', 'customer', 'client', 'member', 'subscriber', 'account', 'person', 'contact')
+PERSON = Field('user_id', 'User ID', 'id', hints=PEOPLE)
+ROLES = (
+    Role('users', 'Users', 'Overview, retention, investigations', PEOPLE, (
+        PERSON,
+        Field('signup_date', 'Signup date', 'date', False, 'new users, retention', ('signup', 'sign', 'registered', 'registration', 'joined', 'created', 'creation')),
+        Field('acquisition_channel', 'Acquisition channel', 'text', False, 'channel revenue, breakdowns', ('channel', 'source')),
+        Field('country', 'Country', 'text', False, 'breakdowns', ('country',)),
+        Field('device_type', 'Device', 'text', False, 'breakdowns', ('device', 'platform')))),
+    Role('events', 'Activity events', 'Active users, retention, funnels, experiments, investigations', ('event', 'activity', 'action', 'interaction'), (
+        PERSON,
+        Field('event_timestamp', 'When it happened', 'date', hints=('event', 'occurred', 'happened', 'timestamp', 'time', 'created', 'date')),
+        Field('event_type', 'Event name', 'text', False, 'funnels, experiments, conversion', ('type', 'name', 'action', 'event')))),
+    Role('sessions', 'Sessions', 'Sessions per user and session length', ('session', 'visit'), (
+        Field('session_id', 'Session ID', 'id', hints=('session', 'visit')), PERSON,
+        Field('session_start', 'Start time', 'date', hints=('start', 'started', 'begin', 'began')),
+        Field('session_end', 'End time', 'date', False, 'session length', ('end', 'ended', 'finished')))),
+    Role('orders', 'Orders', 'Revenue on Overview and Investigations', ('order', 'purchase', 'sale', 'transaction', 'payment', 'invoice'), (
+        PERSON,
+        Field('order_timestamp', 'Order date', 'date', hints=('order', 'ordered', 'purchased', 'purchase', 'sold', 'paid', 'created', 'date')),
+        Field('revenue', 'Amount', 'number', hints=('revenue', 'amount', 'total', 'price')))),
+    Role('experiments', 'Experiments', 'Experimentation Lab', ('experiment',), (
+        Field('experiment_id', 'Experiment ID', 'id', hints=('experiment',)),
+        Field('experiment_name', 'Experiment name', 'text', hints=('name', 'title')))),
+    Role('experiment_assignments', 'Experiment assignments', 'Experimentation Lab', ('assignment', 'exposure', 'enrollment'), (
+        Field('experiment_id', 'Experiment ID', 'id', hints=('experiment',)), PERSON,
+        Field('variant', 'Group (control or treatment)', 'text', hints=('variant', 'group', 'arm')),
+        Field('assigned_at', 'Assigned at', 'date', hints=('assigned', 'assignment', 'exposed', 'enrolled', 'created')))),
+)
+BY_NAME = {role.name: role for role in ROLES}
+# Stored numbers that count from 1970 are read as dates; everything else must already be ISO.
+FORMATS = {'iso': '{0}', 'unix': "datetime({0},'unixepoch')", 'unix_ms': "datetime({0}/1000,'unixepoch')"}
+
+
+def quoted(name):
+    return '"' + name.replace('"', '""') + '"'
+
+
+class MappedAdapter(SQLiteAdapter):
+    def __init__(self, path, mappings) -> None:
+        super().__init__(path)
+        self.mappings = {m.role: m for m in mappings}
+        self._physical = {t.name: t for t in SQLiteAdapter(path).discover_schema()}
+
+    def _columns(self, mapping):
+        """(name shown to the dashboards, stored column) for one mapped table."""
+        table = self._physical[mapping.table]
+        stored = {c.name: c for c in table.columns}
+        mapped = [(name, stored[column]) for name, column in mapping.columns.items()]
+        taken = {name.casefold() for name in mapping.columns}
+        # Other columns stay visible under their own names, as with an unmapped table.
+        return mapped + [(c.name, c) for c in table.columns if c.name.casefold() not in taken]
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = super()._connect()
+        try:
+            connection.execute('PRAGMA temp_store = MEMORY')
+            connection.execute('PRAGMA query_only = OFF')  # The file itself is opened read-only.
+            for mapping in self.mappings.values():
+                parts = [f"{FORMATS[mapping.formats.get(name, 'iso')].format(quoted(column.name))} AS {quoted(name)}" for name, column in self._columns(mapping)]
+                connection.execute(f"CREATE TEMP VIEW {quoted(mapping.role)} AS SELECT {', '.join(parts)} FROM main.{quoted(mapping.table)}")
+            connection.execute('PRAGMA query_only = ON')
+        except Exception:
+            connection.close()
+            raise
+        return connection
+
+    def discover_schema(self) -> tuple[TableInfo, ...]:
+        views = [TableInfo(m.role, tuple(replace(column, name=name) for name, column in self._columns(m))) for m in self.mappings.values()]
+        return (*[t for t in self._physical.values() if t.name.casefold() not in {name.casefold() for name in self.mappings}], *views)
+
+
+def check_mappings(mappings, adapter):
+    """Reject a mapping that would produce wrong numbers, and note how its dates are stored."""
+    physical = {t.name: {c.name for c in t.columns} for t in adapter.discover_schema()}
+    checked = []
+    for mapping in mappings:
+        role = BY_NAME.get(mapping.role)
+        if role is None:
+            raise MappingError(f'{mapping.role} is not something the dashboards use.')
+        if any(m.role == mapping.role for m in checked):
+            raise MappingError(f'{role.label} is mapped twice. Choose one table.')
+        if mapping.table not in physical:
+            raise MappingError(f'There is no table named {mapping.table}.')
+        fields = {f.name: f for f in role.fields}
+        for name, column in mapping.columns.items():
+            if name not in fields:
+                raise MappingError(f'{role.label} has no field named {name}.')
+            if column not in physical[mapping.table]:
+                raise MappingError(f'{mapping.table} has no column named {column}.')
+        absent = [f.label for f in role.fields if f.required and f.name not in mapping.columns]
+        if absent:
+            raise MappingError(f'{role.label}: choose a column for {", ".join(absent)}.')
+        formats = {}
+        for name, column in mapping.columns.items():
+            kind = fields[name].kind
+            if kind not in ('date', 'number'):
+                continue
+            source = f'{quoted(column)} AS value FROM {quoted(mapping.table)} WHERE {quoted(column)} IS NOT NULL LIMIT 1000'
+            rows = adapter.execute_readonly(f'SELECT typeof({quoted(column)}) AS kind, DATE({quoted(column)}) IS NOT NULL AS dated, {source}', 1000, 5)[1]
+            where = f'{mapping.table}.{column}'
+            if kind == 'number' and any(r['kind'] not in ('integer', 'real') for r in rows):
+                raise MappingError(f'{where} is not stored as a number, so it cannot be added up as {fields[name].label}.')
+            if kind == 'date' and rows:
+                formats[name] = date_format(rows, where)
+        checked.append(mapping.model_copy(update={'formats': formats}))
+    mapped = MappedAdapter(adapter.path, checked)
+    available = {t.name: {c.name for c in t.columns} for t in mapped.discover_schema()}
+    changed = {m.role: m for m in checked}
+
+    def one(sql):
+        return mapped.execute_readonly(sql, 1, 8)[1][0]
+
+    if 'users' in changed:
+        count = one('SELECT COUNT(user_id) AS n, COUNT(DISTINCT user_id) AS people FROM users')
+        if count['n'] != count['people']:
+            raise MappingError(f"{changed['users'].table}.{changed['users'].columns['user_id']} repeats: {count['n']:,} rows for {count['people']:,} people. The users table needs one row per person.")
+    for role in ('events', 'sessions', 'orders', 'experiment_assignments'):
+        if not ({'users', role} & changed.keys()) or 'user_id' not in available.get(role, ()) or 'user_id' not in available.get('users', ()):
+            continue
+        match = one(f'SELECT COUNT(*) AS n, COUNT(u.user_id) AS known FROM (SELECT user_id FROM {role} WHERE user_id IS NOT NULL LIMIT 1000) f LEFT JOIN users u ON u.user_id=f.user_id')
+        if match['n'] and not match['known']:
+            raise MappingError(f'None of the first {match["n"]:,} user IDs in {BY_NAME[role].label.lower()} exist in the users table. Check that both use the same kind of ID.')
+    return checked
+
+
+def date_format(rows, where):
+    values = [r['value'] for r in rows]
+    if all(r['kind'] in ('integer', 'real') for r in rows):
+        # Years 1980 to 2100, in seconds or milliseconds since 1970.
+        if all(3.1e8 <= v <= 4.2e9 for v in values):
+            return 'unix'
+        if all(3.1e11 <= v <= 4.2e12 for v in values):
+            return 'unix_ms'
+    elif all(r['dated'] and re.match(r'\d{4}-\d{2}-\d{2}(?:$|[T ])', str(r['value'])) for r in rows):
+        return 'iso'
+    raise MappingError(f'{where} does not hold dates in a form Veyra can read, such as 2026-03-31. Example: {str(values[0])[:40]}')
+
+
+def describe_roles(tables, mappings):
+    """What each dashboard table is, whether it was found, and a guess for a person to confirm."""
+    physical = {t.name: t for t in tables}
+    mapped = {m.role: m for m in mappings}
+    people = mapped['users'].table if 'users' in mapped else None
+    found = []
+    for role in ROLES:
+        own = {c.name for c in physical[role.name].columns} if role.name in physical else set()
+        complete = {f.name for f in role.fields if f.required} <= own
+        guess = None
+        if role.name not in mapped and not complete:
+            guess = suggest(role, tables, people)
+        if role.name == 'users' and people is None:
+            people = role.name if complete else guess['table'] if guess else None
+        found.append({'role': role.name, 'label': role.label, 'used_for': role.used_for,
+            'status': 'mapped' if role.name in mapped else 'found' if complete else 'missing', 'suggestion': guess,
+            'fields': [{'name': f.name, 'label': f.label, 'required': f.required, 'used_for': f.used_for} for f in role.fields]})
+    return found
+
+
+def suggest(role, tables, people):
+    """Guess from names alone. Never applied: a person has to save it."""
+    best = None
+    for table in tables:
+        name = tokens(table.name)
+        rank = next((i for i, hint in enumerate(role.table_hints) if hint in name), None)
+        if rank is None:
+            continue
+        columns = {}
+        for field in role.fields:
+            choice = suggest_column(role, field, table, people, set(columns.values()))
+            if choice:
+                columns[field.name] = choice
+        missing = sum(f.required and f.name not in columns for f in role.fields)
+        score = (missing, len(name), rank, table.name)
+        if best is None or score < best[0]:
+            best = (score, {'table': table.name, 'columns': columns})
+    return best[1] if best else None
+
+
+def suggest_column(role, field, table, people, used):
+    free = [c for c in table.columns if c.name not in used]
+    exact = next((c.name for c in free if c.name.casefold() == field.name), None)
+    if exact:
+        return exact
+    if field.kind == 'id':
+        own = field.name == 'user_id' and role.name == 'users' or role.name == 'sessions' and field.name == 'session_id' or role.name == 'experiments'
+        if own:
+            keys = [c.name for c in table.columns if c.primary_key]
+            return keys[0] if len(keys) == 1 else None
+        if field.name == 'user_id':
+            linked = {k.column for k in table.foreign_keys if k.target_table == people}
+            if len(linked) == 1:
+                return linked.pop()
+        # "cust_id" and a column called just "cust" both point at a person; "customer_name" does not.
+        free = [c for c in free if is_identifier(c.name) or len(tokens(c.name)) == 1]
+    elif field.kind == 'date':
+        free = [c for c in free if is_date_name(c.name, ('date', 'timestamp', 'time')) or tokens(c.name) & {'start', 'started', 'end', 'ended'}]
+    else:
+        free = [c for c in free if not is_identifier(c.name) and not is_date_name(c.name)]
+    for hint in field.hints:
+        matches = [c.name for c in free if hint in tokens(c.name)]
+        if len(matches) == 1:
+            return matches[0]
+    return free[0].name if field.kind == 'date' and field.required and len(free) == 1 else None
