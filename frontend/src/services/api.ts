@@ -37,6 +37,9 @@ export const api = {
   activateDatabase: (name: string) => request<DatabaseInfo>('/api/databases/activate', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
   }),
+  deleteDatabase: (name: string) => request<{ databases: DatabaseInfo[] }>('/api/databases/delete', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
+  }),
   uploadDatabase: async (file: File): Promise<DatabaseInfo> => {
     return request<DatabaseInfo>(`/api/databases/upload?filename=${encodeURIComponent(file.name)}`, {
       method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,

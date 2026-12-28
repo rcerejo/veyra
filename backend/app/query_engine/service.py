@@ -6,7 +6,7 @@ import re
 from datetime import datetime
 from starlette.concurrency import run_in_threadpool
 
-from app.ai.ollama import OllamaClient
+from app.ai.ollama import ModelReplyError, OllamaClient
 from app.core.config import Settings
 from app.database.schema import SchemaCatalog
 from app.database.sqlite import SQLiteAdapter
@@ -101,8 +101,14 @@ class QueryService:
                     if invalid:
                         return clarify(f'{table}.{column} contains mixed or invalid date formats. Confirm the date interpretation or normalize the field before filtering by calendar dates.')
         if (sql is None or self.settings.prefer_model_sql) and await self.ollama.available():
+            planned = sql, source
             source = "ollama"
-            sql = await self.ollama.generate_sql(asked, plan, catalog.prompt_context(plan.relevant_tables or None))
+            try:
+                sql = await self.ollama.generate_sql(asked, plan, catalog.prompt_context(plan.relevant_tables or None))
+            except ModelReplyError as exc:
+                sql, source = planned
+                if sql is None:
+                    return await run_in_threadpool(clarify, f"{exc}. Try again, or name the table, the measure and any grouping.", True)
         if sql is None:
             return await run_in_threadpool(clarify, "I could not map that question to a safe query, and the local model is unavailable. Name the table, the measure and any grouping.", True)
         correction_attempts = 0
@@ -122,9 +128,12 @@ class QueryService:
                 if source != "ollama" or correction_attempts >= 2:
                     raise
                 correction_attempts += 1
-                sql = await self.ollama.correct_sql(
-                    asked, plan, schema_context, sql, str(exc)
-                )
+                try:
+                    sql = await self.ollama.correct_sql(
+                        asked, plan, schema_context, sql, str(exc)
+                    )
+                except ModelReplyError as reply:
+                    return await run_in_threadpool(clarify, f"{reply}. Try again, or name the table, the measure and any grouping.", True)
         duration = (time.perf_counter() - started) * 1000
         explanation = f"Returned {len(rows)} row{'s' if len(rows) != 1 else ''} from a validated, read-only query."
         interpretations = [*interpretations, *date_readings(plan.composition, catalog)]

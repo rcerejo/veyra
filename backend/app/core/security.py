@@ -11,6 +11,8 @@ from starlette.exceptions import HTTPException
 
 from app.core.config import get_settings
 
+# Beyond this, waiting only adds load, so callers are told to retry at once.
+MAX_WAITING=64
 logger=logging.getLogger('veyra.requests')
 
 
@@ -35,6 +37,7 @@ class RequestBoundary:
     def __init__(self,app):
         self.app=app
         self.limit=None
+        self.waiting=0
 
     async def __call__(self,scope,receive,send):
         if scope['type']!='http':
@@ -65,11 +68,17 @@ class RequestBoundary:
             self.limit=asyncio.Semaphore(settings.max_concurrent_requests)
         acquired=False
         if is_api:
+            # A page opens several requests at once, so extras take turns rather than fail.
+            if self.waiting>=MAX_WAITING:
+                return await reject(503,'Server is busy; retry later',retry=True)
+            self.waiting+=1
             try:
-                await asyncio.wait_for(self.limit.acquire(),timeout=.01)
+                await asyncio.wait_for(self.limit.acquire(),timeout=max(settings.queue_timeout_seconds,.01))
                 acquired=True
             except TimeoutError:
                 return await reject(503,'Server is busy; retry later',retry=True)
+            finally:
+                self.waiting-=1
         status=500
         consumed=0
         body_limit=100*1024*1024 if path=='/api/databases/upload' else 1024*1024

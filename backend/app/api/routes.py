@@ -53,7 +53,7 @@ def prediction(settings: Settings = Depends(get_settings)) -> dict:
 
 
 @router.get('/metrics/growth')
-def growth_metrics(start: date, end: date, settings: Settings = Depends(get_settings)) -> dict:
+def growth_metrics(start: date | None = None, end: date | None = None, settings: Settings = Depends(get_settings)) -> dict:
     try:
         return growth(_active_adapter(settings),start,end)
     except MetricSchemaError as exc:
@@ -181,6 +181,18 @@ def activate_database(selection: DatabaseSelection, settings: Settings = Depends
     except DatabaseRegistryError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return DatabaseInfo(name=active.relative_to(registry.root).as_posix(), size_bytes=active.stat().st_size, active=True)
+
+
+@router.post("/databases/delete", response_model=DatabaseList)
+def delete_database(selection: DatabaseSelection, settings: Settings = Depends(get_settings)) -> DatabaseList:
+    try:
+        path = DatabaseRegistry(settings.database_path).delete(selection.name)
+        ContextStore(settings.database_path).forget(path)
+    except DatabaseRegistryError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=503, detail="The file could not be deleted. Close other programs using it, then try again.") from exc
+    return databases(settings)
 
 
 @router.get('/databases/schema')

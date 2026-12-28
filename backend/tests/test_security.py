@@ -93,6 +93,7 @@ def test_json_body_limit_is_enforced(client):
 
 def test_concurrency_limit_rejects_excess_work_and_recovers(monkeypatch):
     monkeypatch.setenv('VEYRA_MAX_CONCURRENT_REQUESTS','1')
+    monkeypatch.setenv('VEYRA_QUEUE_TIMEOUT_SECONDS','0')
     get_settings.cache_clear()
     async def scenario():
         entered=asyncio.Event()

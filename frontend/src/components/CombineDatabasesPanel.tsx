@@ -63,13 +63,13 @@ export function CombineDatabasesPanel({ databases, disabled, onCreated, onActiva
       </div>
       {sources.map(source => <div key={source.name} className="rounded-lg bg-white/[0.03] p-3">
         <label className="block text-xs text-slate-400">Prefix for {source.name}<input className={`${control} mt-1`} value={source.alias} maxLength={24} onChange={event => { setApproved(false); setLinks([]); setSources(sources.map(s => s.name === source.name ? { ...s, alias: event.target.value } : s)) }}/></label>
-        {source.error ? <p role="alert" className="mt-2 text-xs text-red-300">{source.error}</p> : !source.schema ? <p className="mt-2 text-xs text-slate-500">Inspecting schema…</p> : <>
-          <p className="mt-2 text-xs text-slate-500">{source.schema.tables.map(t => `${source.alias}__${t.name}`).join(', ')}</p>
+        {source.error ? <p role="alert" className="mt-2 text-xs text-red-300">{source.error}</p> : !source.schema ? <p className="mt-2 text-xs text-slate-400">Inspecting schema…</p> : <>
+          <p className="mt-2 text-xs text-slate-400">{source.schema.tables.map(t => `${source.alias}__${t.name}`).join(', ')}</p>
           {source.schema.ignored_objects.length > 0 && <p className="mt-1 text-xs text-amber-200">Views/triggers not copied: {source.schema.ignored_objects.join(', ')}</p>}
         </>}
       </div>)}
       <h3 className="pt-3 text-sm text-slate-300">2. Define child → unique parent relationships</h3>
-      <p className="text-xs text-slate-500">Use the fact’s actual identity/workspace key. Similar names are not proof of a relationship. Many-to-many data needs a bridge table, not an invented foreign key.</p>
+      <p className="text-xs text-slate-400">Use the fact’s actual identity/workspace key. Similar names are not proof of a relationship. Many-to-many data needs a bridge table, not an invented foreign key.</p>
       {links.map((link, index) => {
         const child = tables.find(t => JSON.stringify([t.source, t.table]) === link.child)
         const parent = tables.find(t => JSON.stringify([t.source, t.table]) === link.parent)
@@ -86,7 +86,7 @@ export function CombineDatabasesPanel({ databases, disabled, onCreated, onActiva
       })}
       <button type="button" className="text-sm text-accent disabled:opacity-40" disabled={sources.length < 2 || sources.some(s => !s.schema) || links.length >= 32} onClick={() => { setApproved(false); setLinks([...links, { child: '', parent: '', pairs: [{ child: '', parent: '' }] }]) }}>+ Add cross-source relationship</button>
       <label className="block pt-3 text-xs text-slate-400">3. Snapshot name<input className={`${control} mt-1`} value={name} maxLength={40} onChange={event => { setName(event.target.value); setApproved(false) }}/></label>
-      <p className="text-xs text-slate-500">Limits: 100 MB per source, 200 MB source snapshots total, 100 MB output, 60 tables, 500,000 rows, 30-second build budget. Values/PKs/unique keys/FKs are copied; views, triggers, defaults/checks, non-unique indexes and semantic metric definitions are not.</p>
+      <p className="text-xs text-slate-400">Limits: 100 MB per source, 200 MB source snapshots total, 100 MB output, 60 tables, 500,000 rows, 30-second build budget. Values/PKs/unique keys/FKs are copied; views, triggers, defaults/checks, non-unique indexes and semantic metric definitions are not.</p>
       {sources.length > 0 && errors.length > 0 && <ul className="list-inside list-disc text-xs text-amber-200">{errors.map(message => <li key={message}>{message}</li>)}</ul>}
       <label className="flex items-start gap-2 text-xs leading-5 text-slate-300"><input type="checkbox" className="mt-1" checked={approved} onChange={event => setApproved(event.target.checked)}/>I confirm these key relationships represent my data. This creates a static copy, not a live joined connection or approved business metric definitions.</label>
       <button type="button" disabled={!approved || errors.length > 0} onClick={() => void create()} className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-ink disabled:opacity-40">{busy ? 'Working…' : 'Create combined dataset'}</button>

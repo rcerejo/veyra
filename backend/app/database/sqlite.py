@@ -13,6 +13,10 @@ class QueryTimeoutError(RuntimeError):
     pass
 
 
+def displayable(value: Any) -> Any:
+    return f"<binary, {len(value)} bytes>" if isinstance(value, bytes) else value
+
+
 class SQLiteAdapter(DatabaseAdapter):
     def __init__(self, path: Path) -> None:
         self._path = path.resolve()
@@ -26,6 +30,7 @@ class SQLiteAdapter(DatabaseAdapter):
             raise FileNotFoundError(f"Database not found: {self._path}")
         connection = sqlite3.connect(f"{self._path.as_uri()}?mode=ro", uri=True,timeout=2)
         connection.row_factory = sqlite3.Row
+        connection.text_factory = lambda value: value.decode('utf-8', 'replace')
         connection.execute("PRAGMA query_only = ON")
         connection.execute('PRAGMA trusted_schema = OFF')
         connection.enable_load_extension(False)
@@ -105,7 +110,7 @@ class SQLiteAdapter(DatabaseAdapter):
                     ]
                     if bounded and len(values) > bounded_limit:
                         continue
-                    values = values[:sample_limit]
+                    values = [value for value in values if not isinstance(value, bytes)][:sample_limit]
                     if values:
                         table_profile[column.name] = values
                 if table_profile:
@@ -140,7 +145,7 @@ class SQLiteAdapter(DatabaseAdapter):
                             truncated=True
                             break
                         output_bytes+=size
-                        rows.append(dict(row))
+                        rows.append({key: displayable(row[key]) for key in row.keys()})
                 finally:
                     cursor.close()
             except sqlite3.OperationalError as exc:

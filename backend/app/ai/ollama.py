@@ -9,6 +9,10 @@ from app.ai.examples import retrieve_examples
 from app.schemas.query import QueryPlan
 
 
+class ModelReplyError(RuntimeError):
+    """The model was unreachable, too slow, or answered with something other than SQL."""
+
+
 class OllamaClient:
     def __init__(self, base_url: str, model: str, examples_path: Path | None = None) -> None:
         self.base_url = base_url.rstrip("/")
@@ -45,12 +49,14 @@ Return a corrected query that addresses only the reported error."""
 
     async def _request_sql(self, prompt: str) -> str:
         payload = {"model": self.model, "prompt": prompt, "stream": False, "format": "json", "options": {"temperature": 0}}
-        async with httpx.AsyncClient(timeout=45) as client:
-            response = await client.post(f"{self.base_url}/api/generate", json=payload)
-            response.raise_for_status()
-        body = json.loads(response.json()["response"])
-        sql = body.get("sql")
-        if not isinstance(sql, str):
-            raise ValueError("Ollama returned no SQL")
+        try:
+            async with httpx.AsyncClient(timeout=45) as client:
+                response = await client.post(f"{self.base_url}/api/generate", json=payload)
+                response.raise_for_status()
+            sql = json.loads(response.json()["response"])["sql"]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            raise ModelReplyError("The local model did not return a usable reply") from exc
+        if not isinstance(sql, str) or not sql.strip():
+            raise ModelReplyError("The local model returned no SQL")
         return sql
 
