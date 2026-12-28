@@ -12,21 +12,24 @@ describe('API client', () => {
     vi.stubGlobal('fetch', fetchMock)
     await api.ask('why?')
     expect(fetchMock).toHaveBeenCalledWith('/api/query', expect.objectContaining({
-      method: 'POST', body: JSON.stringify({ question: 'why?' }),
+      method: 'POST', body: JSON.stringify({ question: 'why?', apply_filters: true }),
     }))
   })
 
-  it('uploads a SQLite file as an opaque binary body', async () => {
+  it('uploads files as one opaque binary body with their sizes', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ name: 'uploads/example.db', size_bytes: 16, active: true }),
+      json: async () => ({}),
     })
     vi.stubGlobal('fetch', fetchMock)
     const file = new File([new Uint8Array(16)], 'example.db')
-    await api.uploadDatabase(file)
-    expect(fetchMock).toHaveBeenCalledWith('/api/databases/upload?filename=example.db', expect.objectContaining({
-      method: 'POST', body: file,
-    }))
+    await api.importFiles([file], 'uploads/old.db')
+    const [url, init] = fetchMock.mock.calls[0]
+    const params = new URL(url, 'http://x').searchParams
+    expect(JSON.parse(params.get('files') ?? '')).toEqual([{ name: 'example.db', size: 16 }])
+    expect(params.get('replace')).toBe('uploads/old.db')
+    expect(init).toMatchObject({ method: 'POST', headers: { 'Content-Type': 'application/octet-stream' } })
+    expect(init.body.size).toBe(16)
   })
 
   it('encodes the selected activity date window', async () => {
@@ -71,7 +74,7 @@ describe('API client', () => {
 
   it('does not display an unstructured upload error object', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 422, json: async () => ({ detail: [{ msg: 'invalid' }] }) }))
-    await expect(api.uploadDatabase(new File(['data'], 'data.db'))).rejects.toThrow('Invalid request')
+    await expect(api.importFiles([new File(['data'], 'data.db')])).rejects.toThrow('Invalid request')
   })
 
   it('handles non-JSON server and successful proxy responses', async () => {

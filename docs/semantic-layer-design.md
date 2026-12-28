@@ -29,13 +29,14 @@ A table with several dates can have one default, chosen in Schema Explorer and s
 
 The dashboards calculate from fixed tables (`users`, `events`, `sessions`, `orders`, `experiments`, `experiment_assignments`). A workspace can choose which of its own tables and columns fill each one.
 
-- The choice creates temporary, connection-local views; the formulas are the same for every database and the file is never written to. Ask Veyra does not use the mapping and keeps the real names.
+- The choice creates temporary, connection-local views; the formulas are the same for every database and the file is never written to. Ask Veyra keeps the real names, and applies the saved row filters.
 - Matches guessed from names are offered in the form but do nothing until someone saves them.
 - Saving is refused when it would give wrong numbers: a missing required column, text in place of an amount, unreadable dates, a users table with repeated IDs, or tables whose user IDs never match. Dates may be ISO text or Unix seconds or milliseconds.
 - Choices are stored, versioned and paused with the vocabulary. After a schema change, choices that point at removed columns are dropped from the review.
 - Each table can use only, or leave out, rows holding chosen values of up to five columns. Empty cells count as a value and are kept unless left out. Leaving out a person also leaves out their events, sessions, orders and assignments; IDs that are not in the users table are unaffected. Active filters are shown on every dashboard page. Ask Veyra does not apply them.
 - A saved choice is checked when it changes, not again when other notes are edited, so later data cannot block unrelated edits.
-- Not covered: filters by number range or date, joining several tables into one, renaming experiment groups, and choosing the event that counts as activation (`purchase`).
+- Not covered: filters by number range or date, joining several tables into one. The activation event is chosen on Product Analytics and the control group in Experimentation Lab; both are choices for that view.
+- Dates later than tomorrow are left out of dashboards with a warning, unless every date is in the future. One mistyped year would otherwise become "today".
 
 ## Current behavior
 

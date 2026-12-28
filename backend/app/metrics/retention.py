@@ -5,7 +5,7 @@ from app.database.sqlite import SQLiteAdapter
 from app.metrics.activity import MetricSchemaError, require
 
 
-def retention(adapter: SQLiteAdapter) -> dict:
+def retention(adapter: SQLiteAdapter, activation_event: str = 'purchase') -> dict:
     schema = {t.name: {c.name for c in t.columns} for t in adapter.discover_schema()}
     require(schema, {"users": {"user_id", "signup_date"}, "events": {"user_id", "event_timestamp"}}, "Retention")
 
@@ -70,12 +70,13 @@ def retention(adapter: SQLiteAdapter) -> dict:
             weekly_rates.append({'cohort': cohort, 'eligible_users': users, 'retained_users': retained, 'week': week, 'rate': retained/users})
     # Activation needs event names; the rest of retention does not.
     activation = {'eligible_users': 0, 'activated_users': None, 'rate': None}
-    # Without any purchase event a 0% activation rate would be invented, not measured.
-    has_types = 'event_type' in schema['events'] and bool(run("SELECT 1 FROM events WHERE event_type='purchase' LIMIT 1"))
+    event = "'" + activation_event.replace("'", "''") + "'"
+    # Without any such event a 0% activation rate would be invented, not measured.
+    has_types = 'event_type' in schema['events'] and bool(run(f"SELECT 1 FROM events WHERE event_type={event} LIMIT 1"))
     if has_types:
         activation['eligible_users'] = run(f"SELECT COUNT(*) AS n FROM users WHERE DATE(signup_date,'+7 days')<='{through}'")[0]['n']
         activation['activated_users'] = run(f"""SELECT COUNT(DISTINCT u.user_id) AS n FROM events e JOIN users u ON u.user_id=e.user_id
-            WHERE e.event_type='purchase' AND julianday(e.event_timestamp)>=julianday(u.signup_date)
+            WHERE e.event_type={event} AND julianday(e.event_timestamp)>=julianday(u.signup_date)
             AND julianday(e.event_timestamp)<julianday(u.signup_date)+7 AND DATE(u.signup_date,'+7 days')<='{through}'""")[0]['n']
         if activation['eligible_users']:
             activation['rate'] = activation['activated_users']/activation['eligible_users']
@@ -87,6 +88,6 @@ def retention(adapter: SQLiteAdapter) -> dict:
     churn.update(rate=churn['churned_users']/churn['eligible_users'] if churn['eligible_users'] else None,baseline_start=str(churn_start),baseline_end=str(churn_cutoff),followup_end=through)
     return {"data_through": through, "timezone": "UTC", "definition": "Exact-day retention: users with any event on UTC day N after signup divided by signup cohort users. Immature cohorts are excluded. Observation completeness is inferred from the latest event date.", "cohorts": cohorts, 'rolling_retention':rolling,'weekly_activity_counts':weekly,
             'weekly_retention':weekly_rates,'activation':activation,'churn':churn,
-            'activation_definition':'Not available: this data has no event named purchase, which activation is measured by.' if not has_types else 'Purchase within seven elapsed days of signup; signup timestamps stored as dates are interpreted as UTC midnight. Only users with seven days of follow-up are eligible.',
+            'activation_definition':f'Not available: this data has no event named {activation_event}. Choose the event that shows someone got value.' if not has_types else f'{activation_event} within seven elapsed days of signup; signup timestamps stored as dates are interpreted as UTC midnight. Only users with seven days of follow-up are eligible.',
             'churn_definition':'Users active in the baseline thirty days with no event in the following thirty days, divided by baseline active users. This is inactivity churn, not subscription cancellation.',
             'rolling_definition':'Return on day N or any later observed day among users whose signup + N is observed. Follow-up lengths vary; rates are not comparable across different observation cutoffs.', 'weekly_definition':'Distinct users active in seven-day age bins, grouped by Monday signup cohort. Counts only; incomplete age bins are not interpreted as retention rates.'}

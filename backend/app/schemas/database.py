@@ -55,3 +55,25 @@ class CombineDatabases(BaseModel):
             raise ValueError('Choose different source databases')
         return self
 
+
+
+class ImportedFile(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    name: str = Field(min_length=1, max_length=255)
+    size: int = Field(ge=1)
+
+
+class ImportResult(BaseModel):
+    database: DatabaseInfo
+    notes: list[str]
+
+
+class SaveQuestion(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    question: str = Field(min_length=3, max_length=1000)
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+
+
+class RemoveQuestion(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    id: str = Field(min_length=1, max_length=64)

@@ -8,7 +8,7 @@ const field = 'mt-1 w-full rounded-lg border border-white/10 bg-ink px-3 py-2 te
 
 export function Readings({ items }: { items: Interpretation[] }) {
   if (items.length === 0) return null
-  return <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs leading-5 text-slate-300">{items.map(item => <span key={item.phrase + item.meaning}>{item.phrase.startsWith('dates for ') ? 'Used' : 'Read'} “{item.phrase}” as <span className="font-mono text-accent">{item.meaning}</span> ({item.source === 'workspace' ? 'your definition' : 'common synonym'})</span>)}</p>
+  return <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs leading-5 text-slate-300">{items.map(item => <span key={item.phrase + item.meaning}>{item.phrase.startsWith('dates for ') ? 'Used' : 'Read'} “{item.phrase}” as <span className="font-mono text-accent">{item.meaning}</span> ({item.source === 'workspace' ? 'your definition' : item.source === 'model' ? 'reworded by AI, then checked' : 'Veyra’s reading'})</span>)}</p>
 }
 
 function TermForm({ tables, words, busy, action, onSubmit }: { tables: SchemaTable[]; words?: string[]; busy: boolean; action: string; onSubmit: (term: ContextTerm) => Promise<boolean> }) {

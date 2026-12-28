@@ -50,7 +50,7 @@ def test_experiments_are_judged_one_by_one(client,database):
     assert response.status_code==200
     good,abc,quoted=response.json()
     assert good['groups']=={'control':{'users':1,'conversions':0},'treatment':{'users':1,'conversions':1}}
-    assert abc['status']=='not_analyzable' and 'A, B' in abc['reason']
+    assert abc['status']=='not_analyzable' and 'A or B' in abc['reason']
     assert quoted['status']=='not_analyzable' and 'timestamp' in quoted['reason']
 
 

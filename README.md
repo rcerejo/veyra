@@ -1,6 +1,6 @@
 # Veyra
 
-Veyra is a local product analytics workspace. It combines natural-language questions over SQLite with dashboards for activation, retention, and funnels, plus tools for analyzing experiments and investigating metric changes. Setup creates a synthetic demo database. The core workflows run without a cloud account or API key.
+Veyra is a local product analytics workspace. It combines natural-language questions over SQLite, CSV and Excel files with dashboards for activation, retention, and funnels, plus tools for analyzing experiments and investigating metric changes. Setup creates a synthetic demo database. The core workflows run without a cloud account or API key.
 
 ## Try the demo
 
@@ -20,7 +20,7 @@ python3.12 scripts/setup.py
 .venv/bin/python scripts/run.py
 ```
 
-Open [the local workspace](http://127.0.0.1:5173/). In **Ask Veyra**, try “Show users by country” and inspect the generated SQL. Open **Experimentation Lab** to compare treatment and control, then use **Investigations** to compare March 1–7 with March 8–14, 2026. Press Ctrl+C to stop both servers.
+Open [the local workspace](http://127.0.0.1:5173/). In **Ask Veyra**, try “What percentage of users purchased?” or “revenue growth month over month”, and see how each question was read. Save the ones you want to keep on **Saved**. Open **Experimentation Lab** to compare treatment and control, then use **Investigations** to compare March 1–7 with March 8–14, 2026. Press Ctrl+C to stop both servers.
 
 ## How it works
 
@@ -29,11 +29,14 @@ Open [the local workspace](http://127.0.0.1:5173/). In **Ask Veyra**, try “Sho
 - Settings can combine [two to five SQLite databases](docs/multi-source-snapshots.md) into a static snapshot using explicit keys, with provenance for the copied tables.
 - The [evaluation suite](docs/evaluation.md) compares query results against hand-written SQL on the demo dataset. The measured cases cover specific supported patterns.
 
+- Settings turns CSV and Excel files into [one linked database](docs/importing-files.md), and replaces a database with a newer copy without losing your setup.
+
 ## Read more
 
 | Guide | What it covers |
 | --- | --- |
 | [First session](docs/local-preview-guide.md) | Demo workflow, imports, and interpreting model-generated results |
+| [Asking questions](docs/asking-questions.md) | What can be asked, how words are read, and what the AI model may do |
 | [Architecture](docs/architecture.md) | Planning, schema discovery, query validation, and execution |
 | [Metrics](docs/metrics.md) and [experimentation](docs/experimentation.md) | Metric definitions, treatment comparisons, and sample-size planning |
 | [Development guide](docs/developing-locally.md) | Setup checks, tests, optional Ollama, troubleshooting, and research history |

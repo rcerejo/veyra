@@ -95,4 +95,4 @@ class DatasetContext(BaseModel):
 class Interpretation(BaseModel):
     phrase: str
     meaning: str
-    source: Literal['workspace', 'built_in']
+    source: Literal['workspace', 'built_in', 'model']

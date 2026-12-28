@@ -1,4 +1,4 @@
-import type { ActivityMetrics, Clarification, CombinedDatabase, CombineRequest, DatabaseInfo, DatasetContext, Health, MetricDefinition, QueryResult, SchemaResponse, SnapshotProvenance, SourceSchema } from '../types/api'
+import type { ActivityMetrics, Clarification, CombinedDatabase, CombineRequest, DatabaseInfo, DatasetContext, Health, ImportResult, MetricDefinition, QueryResult, SavedQuestion, SchemaResponse, SnapshotProvenance, SourceSchema } from '../types/api'
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response
@@ -27,7 +27,7 @@ export const api = {
     const suffix = params.size ? `?${params}` : ''
     return request<ActivityMetrics>(`/api/metrics/activity${suffix}`)
   },
-  dashboardFilters: () => request<{ filters: string[] }>('/api/metrics/filters'),
+  dashboardFilters: () => request<{ filters: string[]; warnings: string[] }>('/api/metrics/filters'),
   columnValues: (table: string, column: string) => request<{ values: { value: string | null; rows: number }[]; too_many: boolean }>(`/api/values?${new URLSearchParams({ table, column })}`),
   eventNames: () => request<{ events: string[] }>('/api/metrics/events'),
   metricDefinitions: () => request<MetricDefinition[]>('/api/metrics/definitions'),
@@ -43,13 +43,22 @@ export const api = {
   deleteDatabase: (name: string) => request<{ databases: DatabaseInfo[] }>('/api/databases/delete', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
   }),
-  uploadDatabase: async (file: File): Promise<DatabaseInfo> => {
-    return request<DatabaseInfo>(`/api/databases/upload?filename=${encodeURIComponent(file.name)}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
-    })
+  // The body is the files one after another; the list says where each one ends.
+  importFiles: (files: File[], replace?: string) => {
+    const params = new URLSearchParams({ files: JSON.stringify(files.map(file => ({ name: file.name, size: file.size }))) })
+    if (replace) params.set('replace', replace)
+    return request<ImportResult>(`/api/databases/import?${params}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob(files) })
   },
-  ask: (question: string) => request<QueryResult | Clarification>('/api/query', {
+  starters: () => request<{ questions: string[] }>('/api/questions/starters'),
+  savedQuestions: () => request<{ questions: SavedQuestion[] }>('/api/saved'),
+  saveQuestion: (question: string) => request<{ questions: SavedQuestion[] }>('/api/saved', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question }),
+  }),
+  removeQuestion: (id: string) => request<{ questions: SavedQuestion[] }>('/api/saved/delete', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
+  }),
+  ask: (question: string, applyFilters = true) => request<QueryResult | Clarification>('/api/query', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question, apply_filters: applyFilters }),
   }),
 }
 

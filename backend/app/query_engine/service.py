@@ -32,17 +32,60 @@ class QueryService:
         self.ollama = OllamaClient(settings.ollama_url, settings.ollama_model,settings.sql_examples_path)
 
     async def ask(self, request: QueryRequest) -> QueryResponse | ClarificationResponse:
+        self.reword = False
+        response = await self._ask(request)
+        if self.reword and await self.ollama.available():
+            return await self._reworded(request, response)
+        return response
+
+    async def _reworded(self, request, declined):
+        """Let the model put a declined question in words the checked planner knows.
+
+        The model never supplies SQL here. A rewording that keeps every condition and adds
+        nothing is answered, with the new words shown. One that adds a measure, a value or a
+        date is a guess about intent, so it is offered for the person to choose.
+        """
+        catalog, _ = await run_in_threadpool(self._catalog)
+        try:
+            drafts = await self.ollama.reword(request.question, catalog.prompt_context())
+        except ModelReplyError:
+            return declined
+        offers = []
+        for draft in drafts[:4]:
+            if draft.casefold() == request.question.casefold():
+                continue
+            lost, added = everyday.changed_meaning(request.question, draft, catalog)
+            if lost:
+                continue
+            answer = await self._ask(QueryRequest(question=draft, apply_filters=request.apply_filters))
+            if not isinstance(answer, QueryResponse):
+                continue
+            if not added:
+                reading = Interpretation(phrase=request.question, meaning=draft, source='model')
+                return answer.model_copy(update={'question': request.question, 'interpretations': [reading, *answer.interpretations]})
+            offers.append(draft)
+        if not offers:
+            return declined
+        return declined.model_copy(update={'suggestions': list(dict.fromkeys([*offers, *declined.suggestions]))[:4]})
+
+    def _catalog(self):
+        catalog = SchemaCatalog(self.adapter.discover_schema(), self.adapter.profile_values(sample_limit=50))
+        context = self.context.describe(self.adapter, catalog)
+        catalog.descriptions = {(n.table, n.column): n.text for n in active_notes(context)}
+        if not context.stale:
+            catalog.date_defaults = {d.table: d.column for d in context.dates}
+        return catalog, context
+
+    def starters(self) -> list[str]:
+        """Questions this database can answer now, for someone who does not know it yet."""
+        catalog, _ = self._catalog()
+        return everyday.starters(catalog)
+
+    async def _ask(self, request: QueryRequest) -> QueryResponse | ClarificationResponse:
         if re.match(r'^\s*(delete|drop|update|insert|alter|truncate)\b',request.question,re.IGNORECASE):
             return ClarificationResponse(question=request.question,message='VEYRA supports read-only analysis. Data modification requests cannot be executed.',suggestions=[])
         started = time.perf_counter()
-        def discover_catalog():
-            catalog = SchemaCatalog(self.adapter.discover_schema(), self.adapter.profile_values(sample_limit=50))
-            context = self.context.describe(self.adapter, catalog)
-            catalog.descriptions = {(n.table, n.column): n.text for n in active_notes(context)}
-            if not context.stale:
-                catalog.date_defaults = {d.table: d.column for d in context.dates}
-            return catalog, context
-        catalog, context = await run_in_threadpool(discover_catalog)
+        catalog, context = await run_in_threadpool(self._catalog)
         # Everything below plans the question in the database's own words.
         asked, interpretations = interpret(request.question, catalog, context)
         def clarify(message, suggest=False, first=(), page=None):
@@ -103,7 +146,8 @@ class QueryService:
                 plan = plan.model_copy(update={'intent': 'schema', 'composition': None})
             elif sql is None and (place := everyday.elsewhere(asked)):
                 return await run_in_threadpool(clarify, place[1], True, (), place[0])
-            if sql is None and semantic.clarification and not await self.ollama.available():
+            if sql is None and semantic.clarification:
+                self.reword = True
                 return await run_in_threadpool(clarify, semantic.clarification, True, semantic.suggestions)
             if sql is not None and any(temporal_fields(p) for p in parts):
                 try:

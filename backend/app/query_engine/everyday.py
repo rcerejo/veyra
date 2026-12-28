@@ -547,3 +547,61 @@ def dated_columns(sql, catalog):
         if table in catalog.tables and (table, column.name) not in found:
             found.append((table, column.name))
     return found
+
+
+def _content(text, catalog):
+    """What a question is about: names in the data, stored values, numbers, years and months."""
+    from app.query_engine.context import vocabulary
+    found = {w for w in tokens(text.casefold()) if w in vocabulary(catalog) or w in MONTHS or re.search(r'\d', w)}
+    return found | {str(NUMBER[w]) for w in words(text) if w in NUMBER}
+
+
+FILLER = set('a an the of in on by for to me my our we i is are was were be do does did have has had how many much what which who whom where when show give get list tell find count number total sum average all there that this with and per each it its from at as please can could you'.split())
+
+
+def changed_meaning(question, draft, catalog):
+    """(dropped, added) between a question and a rewording of it.
+
+    A word that means nothing here (synonyms, slang) may be replaced; a name, value, number,
+    negation or period may not disappear. Anything new is an assumption.
+    """
+    before, after = _content(tidy(question), catalog), _content(tidy(draft), catalog)
+    negative = r"\b(?:not|no|never|without|except|excluding|exclude|other than|besides|apart from)\b|n['’]t\b"
+    period = r'\b(?:today|yesterday|day|week|month|quarter|year|last|this|since|before|after|until)(?:s|ly)?\b'
+    signs = lambda text: {bool(re.search(negative, text, re.I)), *(m.casefold() for m in re.findall(period, text, re.I))}
+    dropped = before - after - FILLER | (signs(question) ^ signs(draft))
+    return dropped, after - before - FILLER
+
+
+def starters(catalog):
+    from app.query_engine.compositional import date_field, numeric_fields
+    from app.query_engine.ranking import ADDITIVE
+    groups_of = []
+    busiest = sorted(catalog.tables.values(), key=lambda t: -len(t.foreign_keys))
+    for table in busiest:
+        name = phrase(table.name)
+        amounts = [phrase(c.name) for c in numeric_fields(catalog, table.name) if tokens(c.name) & ADDITIVE]
+        groups = [phrase(c) for c, values in catalog.samples.get(table.name, {}).items() if 1 < len(values) <= 30 and not is_identifier(c)]
+        parents = [phrase(k.target_table) for k in table.foreign_keys]
+        shared = [phrase(c) for k in table.foreign_keys for c, values in catalog.samples.get(k.target_table, {}).items() if 1 < len(values) <= 30 and not is_identifier(c)]
+        options = []
+        groups_of.append((not amounts, options))
+        if amounts:
+            total = 'Total' if amounts[0] == 'total' else f'Total {amounts[0]}'
+            options += [f'{total} by {g}' for g in [*shared, *groups][:1]] + [f'Top 5 {p} by {amounts[0]}' for p in parents[:1]] + [f'{total} by month']
+        try:
+            date_field(catalog, table.name)
+            options.append(f'{name.capitalize()} by month')
+        except CoverageError:
+            pass
+        options += [f'How many {name} are there?'] + [f'{name.capitalize()} by {g}' for g in groups[:1]]
+    # Tables holding money first; then one question from each table in turn.
+    ranked = [options for _, options in sorted(groups_of, key=lambda g: g[0])][:6]
+    order = [o[i] for i in range(6) for o in ranked if i < len(o)]
+    found = []
+    for option in [*dict.fromkeys([*(ranked[0][:2] if ranked else []), *order])][:24]:
+        if plan_question(option, catalog).result.sql:
+            found.append(option)
+        if len(found) == 6:
+            break
+    return found
