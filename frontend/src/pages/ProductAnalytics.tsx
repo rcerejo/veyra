@@ -3,6 +3,7 @@ import ReactECharts from 'echarts-for-react'
 import { Activity, CalendarDays, Clock3, Gauge, UsersRound } from 'lucide-react'
 import { api } from '../services/api'
 import type { ActivityMetrics, MetricDefinition } from '../types/api'
+import { MetricProblem } from '../components/MetricProblem'
 import { RetentionCohorts } from '../components/RetentionCohorts'
 import { ConversionFunnel } from '../components/ConversionFunnel'
 
@@ -59,7 +60,7 @@ export function ProductAnalytics() {
       </div>
     </div>
 
-    {error && <div role="alert" className="mt-7 rounded-xl border border-amber-400/20 bg-amber-400/[0.06] p-4 text-sm text-amber-100"><div className="font-medium">Activity metrics could not be shown</div><div className="mt-1 text-amber-100/70">{error}</div></div>}
+    {error && <div className="mt-7 rounded-xl border border-amber-400/20 bg-amber-400/[0.06] p-4 text-sm text-amber-100"><div className="font-medium">Activity metrics could not be shown</div><MetricProblem message={error} className="mt-1 text-amber-100/70"/></div>}
     {loading && !metrics && <div className="mt-8 h-64 animate-pulse rounded-2xl bg-white/[0.025]"/>}
     {metrics && <>
       <div className="mt-8 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{cards.map(card => <div key={card.label} className="rounded-2xl border border-white/[0.08] bg-panel p-5"><div className="flex items-center justify-between text-sm text-slate-400"><span>{card.label}</span><span className="text-accent">{card.icon}</span></div><div className="mt-3 text-3xl font-semibold tracking-tight text-slate-50">{card.value}</div><div className="mt-2 text-xs text-slate-400">{card.note}</div></div>)}</div>

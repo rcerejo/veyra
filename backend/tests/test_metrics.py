@@ -38,9 +38,16 @@ def test_metric_definitions_document_formulas(client):
 def test_activity_metrics_report_incompatible_schema(client, database):
     with sqlite3.connect(database) as connection:
         connection.execute("DROP TABLE sessions")
+    # Sessions only feed two cards, so active users are still reported without them.
+    summary = client.get("/api/metrics/activity").json()["summary"]
+    assert summary["latest_dau"] == 1
+    assert summary["sessions_per_user"] is None and summary["average_session_duration_seconds"] is None
+    with sqlite3.connect(database) as connection:
+        connection.execute("ALTER TABLE events RENAME COLUMN event_timestamp TO t")
     response = client.get("/api/metrics/activity")
     assert response.status_code == 422
-    assert "sessions.session_id" in response.json()["detail"]
+    assert "Activity events (When it happened)" in response.json()["detail"]
+    assert "Schema Explorer" in response.json()["detail"]
 
 
 def test_activity_metrics_reject_reversed_range(client):

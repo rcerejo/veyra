@@ -3,12 +3,38 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Any
 
+from app.database.mapping import BY_NAME
 from app.database.sqlite import SQLiteAdapter
 from app.schemas.metrics import ActivityMetrics, ActivityPoint, ActivitySummary, MetricDefinition
 
 
 class MetricSchemaError(ValueError):
     pass
+
+
+def require(schema: dict[str, set[str]], needs: dict[str, set[str]], purpose: str) -> None:
+    """Name exactly what is missing and where to point Veyra at it."""
+    missing = []
+    for table, columns in needs.items():
+        absent = columns - schema.get(table, set())
+        if absent:
+            role = BY_NAME[table]
+            missing.append(f"{role.label} ({', '.join(field.label for field in role.fields if field.name in absent)})")
+    if missing:
+        raise MetricSchemaError(f"{purpose} needs data Veyra could not find: {'; '.join(missing)}. Choose which of your tables hold this in Schema Explorer, under Dashboard data.")
+
+
+def available_events(adapter: SQLiteAdapter, limit: int = 100) -> list[str]:
+    schema = {table.name: {column.name for column in table.columns} for table in adapter.discover_schema()}
+    if 'event_type' not in schema.get('events', set()):
+        return []
+    rows = adapter.execute_readonly(f"SELECT CAST(event_type AS TEXT) AS name FROM events WHERE event_type IS NOT NULL GROUP BY 1 ORDER BY COUNT(*) DESC, 1 LIMIT {limit}", limit, 8)[1]
+    return [row['name'] for row in rows]
+
+
+def unknown_event(adapter: SQLiteAdapter, name: str) -> MetricSchemaError:
+    names = available_events(adapter, 12)
+    return MetricSchemaError(f'"{name}" is not an event in this database.' + (f" Choose one of: {', '.join(names)}." if names else ''))
 
 
 ACTIVITY_DEFINITIONS = (
@@ -56,7 +82,9 @@ class ActivityMetricService:
         self.timeout_seconds = timeout_seconds
 
     def calculate(self, start: date | None = None, end: date | None = None) -> ActivityMetrics:
-        self._require_schema()
+        schema = {table.name: {column.name for column in table.columns} for table in self.adapter.discover_schema()}
+        require(schema, {"events": {"user_id", "event_timestamp"}}, "Activity")
+        sessions = schema.get("sessions", set())
         data_start, data_through = self._data_range()
         resolved_end = end or data_through
         resolved_start = start or max(data_start, resolved_end - timedelta(days=29))
@@ -70,7 +98,7 @@ class ActivityMetricService:
         # Periods start on their calendar boundary but never count activity after the chosen end.
         weekly = self._points(self._activity_sql("week", week_start.isoformat(), end_iso))
         monthly = self._points(self._activity_sql("month", month_start.isoformat(), end_iso))
-        session_values = self._session_summary(start_iso, end_iso)
+        session_values = self._session_summary(start_iso, end_iso, 'session_end' in sessions) if {"session_id", "user_id", "session_start"} <= sessions else {"sessions_per_user": None, "average_session_duration_seconds": None}
 
         latest_dau = daily[-1].active_users if daily else 0
         latest_month = daily[-1].period[:7] + "-01" if daily else resolved_end.strftime("%Y-%m-01")
@@ -95,22 +123,6 @@ class ActivityMetricService:
             ),
         )
 
-    def _require_schema(self) -> None:
-        actual = {table.name: {column.name for column in table.columns} for table in self.adapter.discover_schema()}
-        required = {
-            "events": {"user_id", "event_timestamp"},
-            "sessions": {"session_id", "user_id", "session_start", "session_end"},
-        }
-        missing = [
-            f"{table}.{column}"
-            for table, columns in required.items()
-            for column in sorted(columns - actual.get(table, set()))
-        ]
-        if missing:
-            raise MetricSchemaError(
-                "Activity metrics need a compatible product schema. Missing: " + ", ".join(missing)
-            )
-
     def _data_range(self) -> tuple[date, date]:
         rows = self._run("SELECT MIN(DATE(event_timestamp)) AS first_date, MAX(DATE(event_timestamp)) AS last_date FROM events")
         if not rows or not rows[0]["first_date"] or not rows[0]["last_date"]:
@@ -129,11 +141,11 @@ class ActivityMetricService:
             "AND user_id IS NOT NULL GROUP BY period ORDER BY period"
         )
 
-    def _session_summary(self, start: str, end: str) -> dict[str, float | None]:
+    def _session_summary(self, start: str, end: str, has_end: bool) -> dict[str, float | None]:
         rows = self._run(
             "SELECT COUNT(session_id) AS session_count, COUNT(DISTINCT user_id) AS session_users, "
-            "AVG(CASE WHEN session_end IS NOT NULL AND julianday(session_end) >= julianday(session_start) "
-            "THEN (julianday(session_end) - julianday(session_start)) * 86400.0 END) AS avg_duration "
+            + ("AVG(CASE WHEN session_end IS NOT NULL AND julianday(session_end) >= julianday(session_start) "
+               "THEN (julianday(session_end) - julianday(session_start)) * 86400.0 END)" if has_end else "NULL") + " AS avg_duration "
             f"FROM sessions WHERE DATE(session_start) BETWEEN '{start}' AND '{end}'"
         )
         row = rows[0]

@@ -5,7 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 from app.database.sqlite import SQLiteAdapter
-from app.metrics.activity import MetricSchemaError
+from app.metrics.activity import MetricSchemaError, require, unknown_event
 
 
 class InvestigationRequest(BaseModel):
@@ -50,8 +50,7 @@ def investigate_question(adapter: SQLiteAdapter, question: str) -> dict:
             raise MetricSchemaError('For calendar-relative questions, enter the four exact dates using the period controls. Without dates, this tool uses the latest seven observed dates versus the preceding seven.')
         table,column=('orders','order_timestamp') if metric=='revenue' else ('events','event_timestamp')
         schema={t.name:{c.name for c in t.columns} for t in adapter.discover_schema()}
-        if column not in schema.get(table,set()):
-            raise MetricSchemaError('Selected metric is unavailable in the active schema')
+        require(schema,{table:{column}},'This investigation')
         last=adapter.execute_readonly(f'SELECT MAX(DATE({column})) AS day FROM {table}',1,8)[1][0]['day']
         if not last:
             raise MetricSchemaError('No timestamped data is available')
@@ -92,9 +91,7 @@ def investigate(adapter: SQLiteAdapter, request: InvestigationRequest) -> dict:
     if request.metric != 'conversion':
         return investigate_totals(adapter,request)
     schema = {t.name: {c.name for c in t.columns} for t in adapter.discover_schema()}
-    for table, fields in {'users': {'user_id'}, 'events': {'user_id','event_timestamp','event_type'}}.items():
-        if not fields <= schema.get(table, set()):
-            raise MetricSchemaError(f'Investigations require compatible {table} fields')
+    require(schema, {'users': {'user_id'}, 'events': {'user_id','event_timestamp','event_type'}}, 'This investigation')
     def run(sql):
         _, rows, truncated = adapter.execute_readonly(sql, 100000, 8)
         if truncated:
@@ -102,7 +99,7 @@ def investigate(adapter: SQLiteAdapter, request: InvestigationRequest) -> dict:
         return rows
     event = "'" + request.conversion_event.replace("'", "''") + "'"
     if not run(f'SELECT 1 FROM events WHERE event_type={event} LIMIT 1'):
-        raise MetricSchemaError('Selected conversion event is absent from this database')
+        raise unknown_event(adapter, request.conversion_event)
     bounds = run('SELECT MIN(DATE(event_timestamp)) AS first, MAX(DATE(event_timestamp)) AS last FROM events')[0]
     if request.baseline_start.isoformat() < bounds['first'] or request.current_end.isoformat() > bounds['last']:
         raise MetricSchemaError('Comparison periods extend beyond available event dates')
@@ -165,8 +162,7 @@ def investigate_totals(adapter: SQLiteAdapter, request: InvestigationRequest) ->
     schema={t.name:{c.name for c in t.columns} for t in adapter.discover_schema()}
     table,column,value=('orders','order_timestamp','SUM(f.revenue)') if request.metric=='revenue' else ('events','event_timestamp','1.0')
     required={'user_id',column} | ({'revenue'} if table=='orders' else set())
-    if not required<=schema.get(table,set()) or 'user_id' not in schema.get('users',set()):
-        raise MetricSchemaError('Selected investigation requires compatible user and activity/revenue tables')
+    require(schema,{'users':{'user_id'},table:required},'This investigation')
     def run(sql):
         _,rows,truncated=adapter.execute_readonly(sql,100000,8)
         if truncated:

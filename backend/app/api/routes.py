@@ -10,7 +10,7 @@ from app.core.config import Settings, get_settings
 from app.database.schema import SchemaCatalog
 from app.database.sqlite import QueryTimeoutError, SQLiteAdapter
 from app.database.registry import DatabaseRegistry, DatabaseRegistryError, MAX_DATABASE_BYTES
-from app.metrics.activity import ACTIVITY_DEFINITIONS, ActivityMetricService, MetricSchemaError
+from app.metrics.activity import ACTIVITY_DEFINITIONS, ActivityMetricService, MetricSchemaError, available_events
 from app.query_engine.service import QueryService
 from app.query_engine.validator import UnsafeQueryError
 from app.query_engine.context import ContextConflict, ContextError, ContextStore
@@ -34,7 +34,7 @@ router = APIRouter(prefix="/api")
 @router.post('/investigations/ask')
 def investigation_question(request: InvestigationQuestion,settings: Settings = Depends(get_settings)) -> dict:
     try:
-        return investigate_question(_active_adapter(settings),request.question)
+        return investigate_question(_dashboard_adapter(settings),request.question)
     except MetricSchemaError as exc:
         raise HTTPException(status_code=422,detail=str(exc)) from exc
 
@@ -47,7 +47,7 @@ async def evaluation(include_models: bool = False, settings: Settings = Depends(
 @router.post('/prediction')
 def prediction(settings: Settings = Depends(get_settings)) -> dict:
     try:
-        return predict(_active_adapter(settings))
+        return predict(_dashboard_adapter(settings))
     except MetricSchemaError as exc:
         raise HTTPException(status_code=422,detail=str(exc)) from exc
 
@@ -55,7 +55,7 @@ def prediction(settings: Settings = Depends(get_settings)) -> dict:
 @router.get('/metrics/growth')
 def growth_metrics(start: date | None = None, end: date | None = None, settings: Settings = Depends(get_settings)) -> dict:
     try:
-        return growth(_active_adapter(settings),start,end)
+        return growth(_dashboard_adapter(settings),start,end)
     except MetricSchemaError as exc:
         raise HTTPException(status_code=422,detail=str(exc)) from exc
 
@@ -63,7 +63,7 @@ def growth_metrics(start: date | None = None, end: date | None = None, settings:
 @router.post('/investigations')
 def investigation(request: InvestigationRequest, settings: Settings = Depends(get_settings)) -> dict:
     try:
-        return investigate(_active_adapter(settings), request)
+        return investigate(_dashboard_adapter(settings), request)
     except MetricSchemaError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -79,7 +79,7 @@ def experiment_power(baseline: float = Query(gt=0, lt=1), effect: float = Query(
 @router.get("/experiments")
 def experiment_analysis(expected_treatment_share: float | None = Query(default=None, gt=0, lt=1), conversion_event: str = Query(default='purchase', min_length=1, max_length=100), window_days: int = Query(default=7, ge=1, le=90), settings: Settings = Depends(get_settings)) -> list[dict]:
     try:
-        return experiments(_active_adapter(settings), expected_treatment_share, conversion_event, window_days)
+        return experiments(_dashboard_adapter(settings), expected_treatment_share, conversion_event, window_days)
     except MetricSchemaError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -87,7 +87,7 @@ def experiment_analysis(expected_treatment_share: float | None = Query(default=N
 @router.post("/metrics/funnel")
 def funnel_metrics(request: FunnelRequest, settings: Settings = Depends(get_settings)) -> dict:
     try:
-        return funnel(_active_adapter(settings), request)
+        return funnel(_dashboard_adapter(settings), request)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -95,13 +95,26 @@ def funnel_metrics(request: FunnelRequest, settings: Settings = Depends(get_sett
 @router.get("/metrics/retention")
 def retention_metrics(settings: Settings = Depends(get_settings)) -> dict:
     try:
-        return retention(_active_adapter(settings))
+        return retention(_dashboard_adapter(settings))
     except MetricSchemaError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 def _active_adapter(settings: Settings) -> SQLiteAdapter:
     return SQLiteAdapter(DatabaseRegistry(settings.database_path).active_path())
+
+
+def _dashboard_adapter(settings: Settings) -> SQLiteAdapter:
+    adapter = _active_adapter(settings)
+    try:
+        return ContextStore(settings.database_path).dashboard_adapter(adapter, SchemaCatalog(adapter.discover_schema()))
+    except ContextError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/metrics/events")
+def event_names(settings: Settings = Depends(get_settings)) -> dict:
+    return {"events": available_events(_dashboard_adapter(settings))}
 
 
 @router.get("/health")
@@ -231,7 +244,7 @@ def activity_metrics(
     settings: Settings = Depends(get_settings),
 ) -> ActivityMetrics:
     try:
-        return ActivityMetricService(_active_adapter(settings), settings.query_timeout_seconds).calculate(start, end)
+        return ActivityMetricService(_dashboard_adapter(settings), settings.query_timeout_seconds).calculate(start, end)
     except (MetricSchemaError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except FileNotFoundError as exc:

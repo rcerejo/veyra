@@ -15,6 +15,7 @@ import re
 import tempfile
 import threading
 
+from app.database.mapping import MappedAdapter,MappingError,check_mappings,describe_roles
 from app.database.registry import DatabaseRegistry
 from app.query_engine.naming import ABBREVIATIONS,FUNCTION_WORDS,is_date_name,is_identifier,phrase,singular,tokens,words
 from app.query_engine.planner import MONTHS
@@ -78,7 +79,15 @@ class ContextStore:
             saved=DatasetContext.model_validate_json(file.read_text(encoding='utf-8'))
         except (OSError,ValueError):
             raise ContextError(f'The saved vocabulary for {name} cannot be read. Repair or remove {file.name} in the .veyra-context folder.') from None
-        return saved.model_copy(update={'database':name,'stale':saved.fingerprint!=current,'fingerprint':current})
+        stale=saved.fingerprint!=current
+        if stale:
+            # What points at a removed table or column can never apply again, and would block review.
+            columns={(t.name,c.name) for t in catalog.tables.values() for c in t.columns}
+            saved=saved.model_copy(update={
+                'notes':[n for n in saved.notes if n.table in catalog.tables and (n.column is None or (n.table,n.column) in columns)],
+                'dates':[d for d in saved.dates if (d.table,d.column) in columns],
+                'mappings':[m for m in saved.mappings if all((m.table,c) in columns for c in m.columns.values())]})
+        return saved.model_copy(update={'database':name,'stale':stale,'fingerprint':current})
 
     def save(self,adapter,catalog,update):
         file,name=self._file(adapter.path)
@@ -91,6 +100,10 @@ class ContextStore:
         check_terms(update.terms,catalog,adapter)
         check_notes(update.notes,catalog)
         check_dates(update.dates,catalog,adapter)
+        try:
+            mappings=check_mappings(update.mappings,adapter) if update.mappings else []
+        except MappingError as exc:
+            raise ContextError(str(exc)) from exc
         with _lock:
             try:
                 previous=self.load(adapter.path,catalog).version
@@ -98,12 +111,12 @@ class ContextStore:
                 previous=update.version  # Saving a reviewed list replaces an unreadable file.
             if previous!=update.version:
                 raise ContextConflict('Someone else changed this vocabulary. Reload before saving.')
-            saved=DatasetContext(database=name,fingerprint=update.fingerprint,version=previous+1,terms=update.terms,notes=update.notes,dates=update.dates)
+            saved=DatasetContext(database=name,fingerprint=update.fingerprint,version=previous+1,terms=update.terms,notes=update.notes,dates=update.dates,mappings=mappings)
             self.folder.mkdir(parents=True,exist_ok=True)
             fd,temporary=tempfile.mkstemp(prefix='.saving-',dir=self.folder)
             try:
                 with os.fdopen(fd,'w',encoding='utf-8') as handle:
-                    handle.write(saved.model_dump_json(indent=2,exclude={'database_notes','review','date_choices'}))
+                    handle.write(saved.model_dump_json(indent=2,exclude={'database_notes','review','date_choices','roles'}))
                     handle.flush()
                     os.fsync(handle.fileno())
                 os.replace(temporary,file)
@@ -112,10 +125,16 @@ class ContextStore:
         return saved
 
 
+    def dashboard_adapter(self,adapter,catalog):
+        """The connected database as the dashboards read it."""
+        saved=self.load(adapter.path,catalog)
+        return MappedAdapter(adapter.path,saved.mappings) if saved.mappings and not saved.stale else adapter
+
     def overview(self,adapter,catalog):
         """Everything Schema Explorer shows, including which tables need a date choice."""
         context=self.describe(adapter,catalog)
-        return context.model_copy(update={'date_choices':date_choices(adapter,catalog,context)})
+        return context.model_copy(update={'date_choices':date_choices(adapter,catalog,context),
+            'roles':describe_roles(list(catalog.tables.values()),context.mappings)})
 
     def describe(self,adapter,catalog):
         """The saved context plus what the database says about itself and what is still unclear."""

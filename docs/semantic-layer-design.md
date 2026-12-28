@@ -25,6 +25,16 @@ Tables and columns can carry plain-language descriptions, stored with the vocabu
 
 A table with several dates can have one default, chosen in Schema Explorer and stored, versioned and paused like the vocabulary. The date is resolved in this order: the one the question names ("shipped in March"), then the workspace default, then a clarification offering a question per date. A word already used as a filter ("paid orders in March") does not name a date unless it sits next to the period. Naming two dates asks. An applied default is reported with the answer, and a column whose stored values are not ISO dates cannot be a default. The choice applies to Ask Veyra, including its built-in templates, not to the fixed metrics on Product Analytics.
 
+## Implemented: dashboard tables
+
+The dashboards calculate from fixed tables (`users`, `events`, `sessions`, `orders`, `experiments`, `experiment_assignments`). A workspace can choose which of its own tables and columns fill each one.
+
+- The choice creates temporary, connection-local views; the formulas are the same for every database and the file is never written to. Ask Veyra does not use the mapping and keeps the real names.
+- Matches guessed from names are offered in the form but do nothing until someone saves them.
+- Saving is refused when it would give wrong numbers: a missing required column, text in place of an amount, unreadable dates, a users table with repeated IDs, or tables whose user IDs never match. Dates may be ISO text or Unix seconds or milliseconds.
+- Choices are stored, versioned and paused with the vocabulary. After a schema change, choices that point at removed columns are dropped from the review.
+- Not covered: row filters (such as only paid orders), joining several tables into one, renaming experiment groups, and choosing the event that counts as activation (`purchase`).
+
 ## Current behavior
 
 `ActivityMetricService` declares canonical required fields in `ACTIVITY_DEFINITIONS` and checks them before calculation. Retention directly requires users.user_id/signup_date and events.user_id/event_timestamp. Funnels require the canonical events table and an explicitly supplied step list/window. Experimentation requires experiments, experiment_assignments and events, with an optional compatible sessions table. Growth and prediction also use canonical product fields. These checks are safety contracts, not a semantic mapping system.

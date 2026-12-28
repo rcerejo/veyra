@@ -1,7 +1,7 @@
 from math import erfc, sqrt
 
 from app.database.sqlite import SQLiteAdapter
-from app.metrics.activity import MetricSchemaError
+from app.metrics.activity import MetricSchemaError, require, unknown_event
 from app.metrics.statistics import welch
 
 
@@ -54,16 +54,14 @@ def experiments(adapter: SQLiteAdapter, expected_treatment_share: float | None =
     event_literal = "'" + conversion_event.replace("'", "''") + "'"
     schema = {t.name: {c.name for c in t.columns} for t in adapter.discover_schema()}
     required = {'experiments': {'experiment_id', 'experiment_name'}, 'experiment_assignments': {'experiment_id', 'user_id', 'variant', 'assigned_at'}, 'events': {'user_id', 'event_type', 'event_timestamp'}}
-    for table, fields in required.items():
-        if not fields <= schema.get(table, set()):
-            raise MetricSchemaError(f'Experiment analysis requires compatible {table} fields')
+    require(schema, required, 'Experiment analysis')
     def run(sql):
         _, rows, truncated = adapter.execute_readonly(sql, 100000, 8)
         if truncated:
             raise MetricSchemaError('Experiment analysis exceeds the current row limit')
         return rows
     if not run(f'SELECT 1 FROM events WHERE event_type={event_literal} LIMIT 1'):
-        raise MetricSchemaError('The selected conversion event does not exist in this database')
+        raise unknown_event(adapter, conversion_event)
     listed = run('SELECT experiment_id, experiment_name FROM experiments')
     mature = f"julianday(a.assigned_at)+{window_days}<=(SELECT MAX(julianday(event_timestamp)) FROM events)"
     # Aggregate in SQLite so every assigned user contributes at most one outcome.

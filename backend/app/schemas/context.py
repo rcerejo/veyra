@@ -37,6 +37,16 @@ class DateDefault(BaseModel):
     column: str = Field(min_length=1, max_length=128)
 
 
+class TableMapping(BaseModel):
+    """Which stored table and columns a dashboard table such as users is read from."""
+    model_config = ConfigDict(extra='forbid')
+    role: str = Field(min_length=1, max_length=40)
+    table: str = Field(min_length=1, max_length=128)
+    columns: dict[str, str] = Field(max_length=20)
+    # How each date is stored. Worked out from the data on save; a client's value is ignored.
+    formats: dict[str, Literal['iso', 'unix', 'unix_ms']] = Field(default_factory=dict)
+
+
 class DateChoice(BaseModel):
     table: str
     columns: list[str]
@@ -50,6 +60,7 @@ class ContextUpdate(BaseModel):
     terms: list[ContextTerm] = Field(max_length=200)
     notes: list[ContextNote] = Field(default_factory=list, max_length=5000)
     dates: list[DateDefault] = Field(default_factory=list, max_length=1000)
+    mappings: list[TableMapping] = Field(default_factory=list, max_length=20)
 
 
 class DatasetContext(BaseModel):
@@ -61,12 +72,15 @@ class DatasetContext(BaseModel):
     terms: list[ContextTerm] = Field(default_factory=list)
     notes: list[ContextNote] = Field(default_factory=list)
     dates: list[DateDefault] = Field(default_factory=list)
+    mappings: list[TableMapping] = Field(default_factory=list)
     # Computed on read, never stored: comments written in the database's own definition,
     # and undocumented columns whose names do not explain themselves.
     database_notes: list[ContextNote] = Field(default_factory=list)
     review: list[ReviewItem] = Field(default_factory=list)
     # Tables where a date question needs a choice, with the columns that hold dates.
     date_choices: list[DateChoice] = Field(default_factory=list)
+    # Tables the dashboards read, whether each was found, and an unapplied guess.
+    roles: list[dict] = Field(default_factory=list)
 
 
 class Interpretation(BaseModel):
