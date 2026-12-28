@@ -13,6 +13,7 @@ import time
 SQLITE_HEADER = b"SQLite format 3\x00"
 ALLOWED_SUFFIXES = {".db", ".sqlite", ".sqlite3"}
 MAX_DATABASE_BYTES = 100 * 1024 * 1024
+MAX_UPLOADS_BYTES = 2 * 1024 * 1024 * 1024
 
 
 class DatabaseRegistryError(ValueError):
@@ -94,6 +95,9 @@ class DatabaseRegistry:
             raise DatabaseRegistryError("Database exceeds the 100 MB upload limit")
         if not content.startswith(SQLITE_HEADER):
             raise DatabaseRegistryError("The uploaded file is not a valid SQLite database")
+        used = sum(path.stat().st_size for path in self.uploads.rglob("*") if path.is_file()) if self.uploads.is_dir() else 0
+        if used + len(content) > MAX_UPLOADS_BYTES:
+            raise DatabaseRegistryError("Uploads already use the 2 GB storage limit. Delete a database you no longer need in Settings, then try again.")
         original = Path(filename)
         suffix = original.suffix.casefold()
         if suffix not in ALLOWED_SUFFIXES:
@@ -116,6 +120,23 @@ class DatabaseRegistry:
             target.unlink(missing_ok=True)
             raise
         return target
+
+    def delete(self, name: str) -> Path:
+        """Delete a file Veyra itself stored. Files placed by hand and the one in use are kept."""
+        path = self._resolve(name, require_exists=True)
+        combined = self.root / 'combined'
+        if not (path.is_relative_to(self.uploads.resolve()) or path.is_relative_to(combined.resolve())):
+            raise DatabaseRegistryError("Only uploaded or combined databases can be deleted here")
+        if path == self.active_path():
+            raise DatabaseRegistryError("This database is connected. Connect another one before deleting it.")
+        path.unlink()
+        for suffix in ("-wal", "-shm", "-journal"):
+            path.with_name(path.name + suffix).unlink(missing_ok=True)
+        if path.is_relative_to(combined.resolve()):
+            path.with_suffix('.provenance.json').unlink(missing_ok=True)
+            if path.parent != combined.resolve() and not any(path.parent.iterdir()):
+                path.parent.rmdir()
+        return path
 
     def _resolve(self, name: str, require_exists: bool) -> Path:
         if not name or Path(name).is_absolute():

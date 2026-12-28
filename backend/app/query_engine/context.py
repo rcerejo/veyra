@@ -62,6 +62,12 @@ class ContextStore:
         name=path.relative_to(self.root).as_posix()
         return self.folder/(hashlib.sha256(name.encode()).hexdigest()+'.json'),name
 
+    def forget(self,database):
+        """Drop what was taught about a deleted database, so a later file cannot inherit it."""
+        file,_=self._file(database)
+        if file is not None:
+            file.unlink(missing_ok=True)
+
     def load(self,database,catalog):
         current=fingerprint(catalog)
         file,name=self._file(database)

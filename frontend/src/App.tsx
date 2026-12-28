@@ -18,17 +18,27 @@ const navigation = [
   ['Investigations', Search], ['Schema Explorer', Network], ['Evaluation', Beaker], ['Settings', Settings],
 ] as const
 
+const slug = (label: string) => label.toLowerCase().replaceAll(' ', '-')
+function pageFromAddress(): string { return navigation.find(([label]) => `#${slug(label)}` === window.location.hash)?.[0] ?? 'Ask Veyra' }
+
 export default function App() {
-  const [active, setActive] = useState('Ask Veyra')
+  // The page lives in the address, so refresh keeps it and Back returns to the previous one.
+  const [active, setPage] = useState(pageFromAddress)
+  const setActive = useCallback((label: string) => { setPage(label); if (pageFromAddress() !== label) window.location.hash = slug(label) }, [])
+  useEffect(() => {
+    const follow = () => setPage(pageFromAddress())
+    window.addEventListener('hashchange', follow)
+    return () => window.removeEventListener('hashchange', follow)
+  }, [])
   const [health, setHealth] = useState<Health | null>(null)
   const refreshHealth = useCallback(() => { api.health().then(setHealth).catch(() => setHealth(null)) }, [])
   useEffect(() => { refreshHealth() }, [refreshHealth])
   return <div className="min-h-screen bg-ink text-slate-100">
     <nav className="flex gap-2 overflow-x-auto border-b border-white/10 p-3 md:hidden" aria-label="Workspace navigation">{navigation.map(([label])=><button key={label} onClick={()=>setActive(label)} className={`whitespace-nowrap rounded px-3 py-2 text-xs ${active===label?'bg-accent/10 text-accent':'text-slate-400'}`}>{label}</button>)}</nav>
     <aside className="fixed inset-y-0 left-0 hidden w-64 border-r border-white/[0.07] bg-[#0d1526] md:flex md:flex-col">
-      <div className="border-b border-white/[0.07] px-6 py-6"><div className="text-2xl font-bold tracking-[-0.05em] text-white">veyra<span className="text-accent">.</span></div><div className="mt-1 text-[10px] uppercase tracking-[0.18em] text-slate-600">Intelligence behind every decision</div></div>
-      <nav className="flex-1 space-y-1 px-3 py-5">{navigation.map(([label, Icon]) => <button key={label} onClick={() => setActive(label)} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition ${active === label ? 'bg-accent/10 text-accent' : 'text-slate-500 hover:bg-white/[0.035] hover:text-slate-200'}`}><Icon size={17}/>{label}</button>)}</nav>
-      <div className="m-3 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 text-xs text-slate-500"><div className="mb-2 flex items-center gap-2 text-slate-300"><ShieldCheck size={15} className="text-emerald-400"/> Local workspace · preview</div>Files are stored locally. Model requests use your configured endpoint. Do not expose this app publicly.</div>
+      <div className="border-b border-white/[0.07] px-6 py-6"><div className="text-2xl font-bold tracking-[-0.05em] text-white">veyra<span className="text-accent">.</span></div><div className="mt-1 text-[10px] uppercase tracking-[0.18em] text-slate-400">Intelligence behind every decision</div></div>
+      <nav className="flex-1 space-y-1 px-3 py-5">{navigation.map(([label, Icon]) => <button key={label} onClick={() => setActive(label)} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition ${active === label ? 'bg-accent/10 text-accent' : 'text-slate-400 hover:bg-white/[0.035] hover:text-slate-200'}`}><Icon size={17}/>{label}</button>)}</nav>
+      <div className="m-3 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 text-xs text-slate-400"><div className="mb-2 flex items-center gap-2 text-slate-300"><ShieldCheck size={15} className="text-emerald-400"/> Local workspace · preview</div>Files are stored locally. Model requests use your configured endpoint. Do not expose this app publicly.</div>
     </aside>
     <div className="md:pl-64"><header className="sticky top-0 z-10 flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] bg-ink/90 px-6 py-3 backdrop-blur lg:px-10"><button onClick={() => setActive('Settings')} className="flex items-center gap-2 text-sm text-slate-300"><span className="grid h-7 w-7 place-items-center rounded-md bg-accent/15 text-xs font-bold text-accent">V</span> Local workspace · Settings</button><div className="flex flex-wrap items-center gap-2"><StatusPill active={health?.database.connected ?? false} label={health?.database.name ?? 'Database unavailable'}/><StatusPill active={health?.ollama.available ?? false} label={health?.ollama.available ? health.ollama.model : 'Model unavailable · offline queries'}/><button onClick={refreshHealth} className="text-xs text-accent">Refresh status</button></div></header>
       {!health && <div role="status" className="border-b border-amber-400/20 px-6 py-3 text-sm text-amber-200">Checking connection or unable to reach the backend. Keep the launcher terminal open, then refresh status.</div>}
@@ -40,6 +50,6 @@ export default function App() {
 }
 
 function Empty({title, description, icon}: {title: string; description: string; icon: React.ReactNode}) {
-  return <main className="grid min-h-[calc(100vh-4rem)] place-items-center p-8"><div className="max-w-md text-center"><div className="mx-auto mb-4 grid h-12 w-12 place-items-center rounded-xl border border-white/10 bg-white/[0.035] text-accent">{icon}</div><h1 className="text-xl font-semibold">{title}</h1><p className="mt-2 text-sm leading-6 text-slate-500">{description}</p></div></main>
+  return <main className="grid min-h-[calc(100vh-4rem)] place-items-center p-8"><div className="max-w-md text-center"><div className="mx-auto mb-4 grid h-12 w-12 place-items-center rounded-xl border border-white/10 bg-white/[0.035] text-accent">{icon}</div><h1 className="text-xl font-semibold">{title}</h1><p className="mt-2 text-sm leading-6 text-slate-400">{description}</p></div></main>
 }
 

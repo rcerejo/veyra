@@ -3,7 +3,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 import logging
+from pathlib import Path
 import sqlite3
+import traceback
 
 from app.api.routes import router
 from app.core.config import get_settings
@@ -47,9 +49,37 @@ def readyz():
         return JSONResponse({'status':'not_ready'},status_code=503)
 
 
+def _failure(request,status,detail):
+    logging.getLogger('veyra.errors').warning('request_id=%s status=%d',getattr(request.state,'request_id','unavailable'),status)
+    return JSONResponse({'detail':detail},status_code=status)
+
+
+@app.exception_handler(QueryTimeoutError)
+async def too_slow(request,exc):
+    return _failure(request,408,'This took longer than the time limit. Try a shorter period or a smaller table.')
+
+
+@app.exception_handler(sqlite3.Error)
+async def database_error(request,exc):
+    if 'interrupted' in str(exc):
+        return await too_slow(request,exc)
+    return _failure(request,422,f'The database could not answer this: {exc}')
+
+
+@app.exception_handler(FileNotFoundError)
+async def database_missing(request,exc):
+    return _failure(request,503,'The connected database file is missing. Choose another one in Settings.')
+
+
+def error_location(exc):
+    """Where it failed, without the message or values, which may contain data."""
+    frames=traceback.extract_tb(exc.__traceback__)
+    return ' < '.join(f'{Path(f.filename).name}:{f.lineno}:{f.name}' for f in reversed(frames[-4:])) or 'unknown'
+
+
 @app.exception_handler(Exception)
 async def unexpected_error(request,exc):
     request_id=getattr(request.state,'request_id','unavailable')
-    logging.getLogger('veyra.errors').error('request_id=%s unhandled_error_type=%s',request_id,type(exc).__name__)
+    logging.getLogger('veyra.errors').error('request_id=%s unhandled_error_type=%s at=%s',request_id,type(exc).__name__,error_location(exc))
     return JSONResponse({'detail':'An unexpected server error occurred'},status_code=500,headers={'X-Request-ID':request_id,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
 

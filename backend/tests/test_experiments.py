@@ -52,5 +52,7 @@ def test_assignment_window_excludes_preassignment_events(client, database):
     with sqlite3.connect(database) as db:
         db.execute("INSERT INTO experiment_assignments VALUES (1, 1, 'treatment', '2026-01-05')")
     rejected = client.get('/api/experiments')
-    assert rejected.status_code == 422
-    assert 'Conflicting' in rejected.json()['detail']
+    assert rejected.status_code == 200
+    assert rejected.json()[0]['status'] == 'not_analyzable'
+    assert rejected.json()[0]['effect'] is None
+    assert 'Conflicting' in rejected.json()[0]['reason']

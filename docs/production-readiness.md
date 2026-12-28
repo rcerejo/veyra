@@ -15,6 +15,7 @@ Status: hardened local/private-workspace prototype. Not approved for public or m
 
 - Production refuses missing/short gateway secrets, wildcard/test hosts and non-HTTPS cross-origin origins.
 - Workspace API endpoints require the gateway credential when configured. Public `/livez` reveals no workspace data.
+- Requests beyond `VEYRA_MAX_CONCURRENT_REQUESTS` (default 4) wait up to `VEYRA_QUEUE_TIMEOUT_SECONDS` (default 15) before a 503. Unexpected errors log their type and code location, never their message or data.
 - Writes to `/api/*` from other websites are rejected by Origin. If a gateway rewrites `Host`, list the public origin in `VEYRA_CORS_ORIGINS`. Uploads require `application/octet-stream` and never change the active database.
 - Trusted Host middleware, no-store API responses, request IDs, method/status/duration logs without request bodies or credentials, and generic unexpected error responses.
 - Per-process request admission limit; default four workspace requests. This is not per-user rate limiting.

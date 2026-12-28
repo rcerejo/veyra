@@ -15,30 +15,23 @@ def funnel(adapter: SQLiteAdapter, request: FunnelRequest) -> dict:
         raise MetricSchemaError('Funnels require events.user_id, event_type, and event_timestamp')
     if any(not step.strip() for step in request.steps):
         raise ValueError('Funnel steps cannot be blank')
-    _, rows, truncated = adapter.execute_readonly(
-        "SELECT user_id, event_type, julianday(event_timestamp) AS timestamp FROM events WHERE user_id IS NOT NULL AND julianday(event_timestamp) IS NOT NULL ORDER BY timestamp", 100000, 8)
-    if truncated:
-        raise MetricSchemaError('Funnel input exceeds the current 100,000-event analysis limit')
-    through = max((r['timestamp'] for r in rows), default=None)
-    # Anchor each user on their first entry; only fully observed windows enter the denominator.
-    anchors = {}
-    for row in rows:
-        if row['event_type'] == request.steps[0]:
-            anchors.setdefault(row['user_id'], row['timestamp'])
-    eligible = {user: anchor for user, anchor in anchors.items() if anchor + request.window_days <= through}
-    progress = {user: (1, anchor) for user, anchor in eligible.items()}
-    counts = [len(eligible)] + [0] * (len(request.steps) - 1)
-    for row in rows:
-        user = row['user_id']
-        if user not in progress:
-            continue
-        index, previous = progress[user]
-        if index < len(request.steps) and row['event_type'] == request.steps[index] and previous < row['timestamp'] <= eligible[user] + request.window_days:
-            counts[index] += 1
-            progress[user] = (index + 1, row['timestamp'])
+    names = ["'" + step.replace("'", "''") + "'" for step in request.steps]
+    window = request.window_days
+    # Each user's first entry anchors the window; each later step is the earliest match after
+    # the previous one. Doing this in SQLite avoids loading every event.
+    parts = [f"""entries AS MATERIALIZED (SELECT user_id, event_type, julianday(event_timestamp) AS at FROM events
+            WHERE user_id IS NOT NULL AND event_type IN ({','.join(dict.fromkeys(names))}) AND julianday(event_timestamp) IS NOT NULL)""",
+        f"anchors AS MATERIALIZED (SELECT user_id, MIN(at) AS at FROM entries WHERE event_type={names[0]} GROUP BY user_id)",
+        f"step0 AS MATERIALIZED (SELECT user_id, at, at AS anchor FROM anchors WHERE at+{window}<=(SELECT MAX(julianday(event_timestamp)) FROM events WHERE user_id IS NOT NULL))"]
+    for i, name in enumerate(names[1:], 1):
+        parts.append(f"""step{i} AS MATERIALIZED (SELECT p.user_id, MIN(e.at) AS at, p.anchor FROM entries e JOIN step{i-1} p ON e.user_id=p.user_id
+            WHERE e.event_type={name} AND e.at>p.at AND e.at<=p.anchor+{window} GROUP BY p.user_id, p.anchor)""")
+    totals = ', '.join(f'(SELECT COUNT(*) FROM step{i}) AS n{i}' for i in range(len(names)))
+    row = adapter.execute_readonly(f"WITH {', '.join(parts)} SELECT (SELECT COUNT(*) FROM anchors) AS entered, {totals}", 1, 8)[1][0]
+    counts = [row[f'n{i}'] for i in range(len(names))]
     return {
         'window_days': request.window_days,
-        'excluded_immature_users': len(anchors) - len(eligible),
+        'excluded_immature_users': row['entered'] - counts[0],
         'definition': 'Unique users entering at their first occurrence of step 1. Subsequent steps must occur strictly later, within the window from entry. Only fully observed windows are eligible; completeness is inferred from the latest event.',
         'steps': [{'event': step, 'users': counts[i], 'conversion_rate': counts[i] / counts[0] if counts[0] else None, 'step_conversion_rate': counts[i] / counts[i-1] if i and counts[i-1] else (1.0 if not i and counts[0] else None), 'drop_off_users': counts[i-1] - counts[i] if i else 0} for i, step in enumerate(request.steps)],
     }

@@ -22,14 +22,14 @@ ACTIVITY_DEFINITIONS = (
     MetricDefinition(
         key="wau",
         name="Weekly active users",
-        description="Distinct users with at least one event in a Monday-to-Sunday UTC calendar week.",
+        description="Distinct users with at least one event in a UTC calendar week starting Monday, up to the selected end date.",
         formula="COUNT(DISTINCT events.user_id) grouped by UTC week starting Monday",
         required_fields=["events.user_id", "events.event_timestamp"],
     ),
     MetricDefinition(
         key="mau",
         name="Monthly active users",
-        description="Distinct users with at least one event in a UTC calendar month.",
+        description="Distinct users with at least one event in a UTC calendar month, up to the selected end date.",
         formula="COUNT(DISTINCT events.user_id) grouped by UTC calendar month",
         required_fields=["events.user_id", "events.event_timestamp"],
     ),
@@ -66,12 +66,10 @@ class ActivityMetricService:
         start_iso, end_iso = resolved_start.isoformat(), resolved_end.isoformat()
         daily = self._points(self._activity_sql("day", start_iso, end_iso))
         week_start = resolved_start - timedelta(days=resolved_start.weekday())
-        week_end = resolved_end + timedelta(days=6 - resolved_end.weekday())
         month_start = resolved_start.replace(day=1)
-        next_month = (resolved_end.replace(day=28) + timedelta(days=4)).replace(day=1)
-        month_end = next_month - timedelta(days=1)
-        weekly = self._points(self._activity_sql("week", week_start.isoformat(), week_end.isoformat()))
-        monthly = self._points(self._activity_sql("month", month_start.isoformat(), month_end.isoformat()))
+        # Periods start on their calendar boundary but never count activity after the chosen end.
+        weekly = self._points(self._activity_sql("week", week_start.isoformat(), end_iso))
+        monthly = self._points(self._activity_sql("month", month_start.isoformat(), end_iso))
         session_values = self._session_summary(start_iso, end_iso)
 
         latest_dau = daily[-1].active_users if daily else 0

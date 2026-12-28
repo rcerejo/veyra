@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     allowed_hosts: list[str] = ['localhost','127.0.0.1','testserver']
     cors_origins: list[str] = ['http://localhost:5173','http://127.0.0.1:5173']
     max_concurrent_requests: int = Field(default=4,ge=1,le=64)
+    queue_timeout_seconds: float = Field(default=15.0,ge=0,le=60)
     enable_admin_jobs: bool = False
     sql_examples_path: Path | None = None
     prefer_model_sql: bool = False

@@ -15,3 +15,5 @@ The planning calculator uses a prospective baseline conversion, positive absolut
 The engagement guardrail is sessions starting within the same follow-up window per eligible assigned user, including zero-session users. Welch's unequal-variance t-test compares the per-user means, with a Student-t confidence interval. Degenerate and undersized inputs withhold inference. Guardrails are exploratory, unadjusted comparisons; the analyst must prespecify practical thresholds and a multiple-testing policy. Relative conversion lift is undefined if the control conversion rate is zero.
 
 The current module supports binary conversion and a session-count guardrail on canonical product tables. Arbitrary schema mapping, other continuous metrics, multi-arm comparisons, sequential testing, and automatic causal verification are outside this implementation.
+
+An experiment that cannot be analyzed (other variant names, duplicate or conflicting assignments, missing users or timestamps) is listed with the reason. It does not hide the other experiments.

@@ -24,6 +24,11 @@ def validate_sql(sql: str, catalog: SchemaCatalog) -> str:
     if any(statement.find(kind) for kind in forbidden):
         raise UnsafeQueryError("The query contains a forbidden operation")
     cte_names = {cte.alias_or_name for cte in statement.find_all(exp.CTE)}
+    # A CTE may not borrow a system table's name to get past the table list, and SQLite
+    # resolves names case-insensitively and by schema prefix.
+    internal = [name for name in {*cte_names, *(table.name for table in statement.find_all(exp.Table))} if name.casefold().startswith(("sqlite_", "pragma_", "dbstat"))]
+    if internal or any(table.args.get("db") for table in statement.find_all(exp.Table)):
+        raise UnsafeQueryError("Internal database tables cannot be queried")
     referenced_tables = {table.name for table in statement.find_all(exp.Table) if table.name not in cte_names}
     unknown = sorted(referenced_tables - set(catalog.tables))
     if unknown:
