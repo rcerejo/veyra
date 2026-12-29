@@ -34,7 +34,18 @@ Every reading that could have been different is listed under the answer.
 A local model (Ollama) is optional. When Veyra declines a question, the model may suggest other wordings. It does not write the query:
 
 - A rewording that keeps every condition and adds nothing is answered, and the new wording is shown.
-- A rewording that adds a measure, value or date is offered as a choice.
-- A rewording that loses a name, number, period or "not" is discarded.
+- A rewording that adds a measure or condition, or leaves out a word Veyra does not know ("left-handed"), is offered as a choice.
+- A rewording that loses a name, number, period, "not" or the kind of calculation, or invents a number or month, is discarded.
 
 The check compares words, so read the wording shown before relying on the answer.
+
+### What a real model did
+
+Measured on 24 deliberately casual questions over the test shop database, three of which that data cannot answer ("what is the weather").
+
+- Before Veyra read casual wording itself, it answered none of them, and the default 1.5B model's rewordings added no answers.
+- Veyra now answers 14 without the model. The other 10 ask.
+- On those 10, `qwen2.5:3b` and `qwen2.5:7b` led to no answers either. They produced suggestions, some useful ("Total amount for refunded orders") and some not.
+- The default model reworded "lowest" as "top" in one test. A rewording like that is now discarded.
+
+So the model is a source of suggestions, not of answers. Teach Veyra your team's words, so a question needs no rewording. This is a small sample on one database, not a general accuracy figure.
