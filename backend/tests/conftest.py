@@ -30,6 +30,8 @@ def database(tmp_path: Path) -> Path:
 @pytest.fixture
 def client(database: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setenv("VEYRA_DATABASE_PATH", str(database))
+    # A model running on this computer must not change what the tests see.
+    monkeypatch.setenv("VEYRA_OLLAMA_URL", "http://127.0.0.1:9")
     get_settings.cache_clear()
     with TestClient(app) as test_client:
         yield test_client

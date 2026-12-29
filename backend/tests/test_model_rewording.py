@@ -24,23 +24,28 @@ def ask(client, monkeypatch):
 
 
 def test_a_faithful_rewording_is_answered_and_shown(ask):
-    body = ask('gimme a headcount of users by nation pls', 'How many users by country')
+    body = ask('kindly enumerate those users by nation pls', 'How many users by country')
     # "country" was not in the question, so it is offered rather than assumed.
     assert body['status'] == 'clarification_required' and body['suggestions'][0] == 'How many users by country'
-    body = ask('gimme a headcount of users pls', 'How many users are there')
-    assert body['rows'] == [{'user_count': 2}] or list(body['rows'][0].values()) == [2]
-    assert body['question'] == 'gimme a headcount of users pls'
-    assert body['interpretations'][0] == {'phrase': 'gimme a headcount of users pls', 'meaning': 'How many users are there', 'source': 'model'}
+    # "kindly" may be dropped harmlessly, but only a person can tell it from "left-handed".
+    assert ask('how many left-handed users', 'How many users are there')['suggestions'][0] == 'How many users are there'
+    question = 'of all our users, tell me please how many there are from US'
+    body = ask(question, 'How many users from US')
+    assert list(body['rows'][0].values()) == [1] and body['question'] == question
+    assert body['interpretations'][0] == {'phrase': question, 'meaning': 'How many users from US', 'source': 'model'}
 
 
 @pytest.mark.parametrize('question,draft', [
-    ('gimme a headcount of mobile users pls', 'How many users are there'),            # Dropped a value.
-    ('gimme a headcount of users not on mobile pls', 'How many mobile users are there'),  # Dropped "not".
-    ('gimme a headcount of users in 2026 pls', 'How many users are there'),
-    ('gimme a headcount of users last month pls', 'How many users are there'),
-    ('gimme a headcount of three users pls', 'How many users are there'),
-    ('gimme a headcount of users pls', 'DROP TABLE users'),
-    ('gimme a headcount of users pls', 'SELECT * FROM users'),
+    ('kindly enumerate those mobile users pls', 'How many users are there'),            # Dropped a value.
+    ('kindly enumerate those users not on mobile pls', 'How many mobile users are there'),  # Dropped "not".
+    ('kindly enumerate those users in 2026 pls', 'How many users are there'),
+    ('kindly enumerate those users last month pls', 'How many users are there'),
+    ('kindly enumerate those three users pls', 'How many users are there'),
+    ('kindly enumerate the 2 countries with the lowest users', 'Top 2 country by users'),  # A real model did this.
+    ('kindly enumerate the average users', 'Total users by country'),
+    ('kindly enumerate those users pls', 'How many users in March 2026'),                  # An invented date.
+    ('kindly enumerate those users pls', 'DROP TABLE users'),
+    ('kindly enumerate those users pls', 'SELECT * FROM users'),
 ])
 def test_a_rewording_that_loses_something_is_discarded(ask, question, draft):
     body = ask(question, draft)

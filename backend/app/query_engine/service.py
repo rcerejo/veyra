@@ -41,9 +41,9 @@ class QueryService:
     async def _reworded(self, request, declined):
         """Let the model put a declined question in words the checked planner knows.
 
-        The model never supplies SQL here. A rewording that keeps every condition and adds
-        nothing is answered, with the new words shown. One that adds a measure, a value or a
-        date is a guess about intent, so it is offered for the person to choose.
+        The model never supplies SQL here. Small models swap
+        "lowest" for "top" and invent dates, so a rewording is answered only if it keeps every
+        meaningful word and adds none. Any other harmless-looking one is offered to choose.
         """
         catalog, _ = await run_in_threadpool(self._catalog)
         try:
@@ -54,13 +54,14 @@ class QueryService:
         for draft in drafts[:4]:
             if draft.casefold() == request.question.casefold():
                 continue
-            lost, added = everyday.changed_meaning(request.question, draft, catalog)
-            if lost:
+            lost, added, other = everyday.changed_meaning(request.question, draft, catalog)
+            # A number or month nobody mentioned is made up, so it is not even worth offering.
+            if lost or any(w in MONTHS or re.search(r'\d', w) for w in added):
                 continue
             answer = await self._ask(QueryRequest(question=draft, apply_filters=request.apply_filters))
             if not isinstance(answer, QueryResponse):
                 continue
-            if not added:
+            if not added and not other:
                 reading = Interpretation(phrase=request.question, meaning=draft, source='model')
                 return answer.model_copy(update={'question': request.question, 'interpretations': [reading, *answer.interpretations]})
             offers.append(draft)

@@ -85,14 +85,14 @@ def test_unusable_descriptions_are_rejected(legacy,notes,reason):
 
 
 def test_descriptions_persist_and_pause_with_the_schema(legacy):
-    legacy.save(notes=[{'table':'clients','column':None,'text':'People who bought something, also shoppers'}])
+    legacy.save(notes=[{'table':'clients','column':None,'text':'People who bought something, also patrons'}])
     stored=json.loads(next((legacy.path.parent/'.veyra-context').glob('*.json')).read_text())
     assert 'review' not in stored and 'database_notes' not in stored
-    assert ask(legacy,'How many shoppers are there?')['suggestions'][0]=='How many clients are there?'
+    assert ask(legacy,'How many patrons are there?')['suggestions'][0]=='How many clients are there?'
     with closing(sqlite3.connect(legacy.path)) as db:
         db.execute('ALTER TABLE clients ADD COLUMN extra TEXT')
     assert legacy.get('/api/context').json()['stale'] is True
-    assert 'appears in the description' not in ask(legacy,'How many shoppers are there?')['message']
+    assert 'appears in the description' not in ask(legacy,'How many patrons are there?')['message']
 
 
 def test_model_context_includes_descriptions_on_one_line(legacy):

@@ -163,9 +163,9 @@ def test_conflicting_or_malformed_saves_change_nothing(shop):
 
 def test_vocabulary_is_per_database_and_stops_when_the_schema_changes(shop):
     before=shop.path.read_bytes()
-    assert shop.teach({'phrase':'shoppers','table':'Customer'}).status_code==200
+    assert shop.teach({'phrase':'patrons','table':'Customer'}).status_code==200
     assert shop.path.read_bytes()==before
-    assert values(shop('How many shoppers are there?'))==[[3]]
+    assert values(shop('How many patrons are there?'))==[[3]]
     shop.client.post('/api/databases/activate',json={'name':'test.db'})
     assert shop.client.get('/api/context').json()['terms']==[]
     shop.client.post('/api/databases/activate',json={'name':'shop.db'})
@@ -173,9 +173,9 @@ def test_vocabulary_is_per_database_and_stops_when_the_schema_changes(shop):
         db.execute('ALTER TABLE Customer ADD COLUMN Notes TEXT')
     current=shop.client.get('/api/context').json()
     assert current['stale'] and len(current['terms'])==1
-    assert shop('How many shoppers are there?')['status']=='clarification_required'
+    assert shop('How many patrons are there?')['status']=='clarification_required'
     assert shop.teach(*current['terms']).json()['stale'] is False
-    assert values(shop('How many shoppers are there?'))==[[3]]
+    assert values(shop('How many patrons are there?'))==[[3]]
 
 
 def test_unreadable_vocabulary_is_reported_not_ignored(shop):

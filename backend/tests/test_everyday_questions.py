@@ -49,7 +49,20 @@ def same(rows, expected):
 
 JOIN = 'FROM orders o JOIN customers c ON c.id=o.customer_id'
 ANSWERS = [
-    ('revenue from orders over 50', None),  # No column is called revenue here.
+    # Casual words, where one table or column can be meant. Each is shown as a reading.
+    ('revenue from orders over 50', 'SELECT SUM(amount) FROM orders WHERE amount>50'),
+    ('revenue', 'SELECT SUM(amount) FROM orders'),
+    ('how much money did we make in 2024 from US customers', f"SELECT SUM(amount) {JOIN} WHERE country='US' AND ordered_at LIKE '2024%'"),
+    ('sales trend', "SELECT strftime('%Y-%m',ordered_at),SUM(amount) FROM orders GROUP BY 1"),
+    ('how many folks have signed up', 'SELECT COUNT(*) FROM customers'),
+    ('gimme the headcount of customers', 'SELECT COUNT(*) FROM customers'),
+    ('who spends the most', f'SELECT c.id,SUM(amount) {JOIN} GROUP BY 1 ORDER BY 2 DESC LIMIT 10'),
+    ('where do most of our customers live', 'SELECT country,COUNT(*) FROM customers GROUP BY 1'),
+    ('how many shoppers placed an order in 2025', "SELECT COUNT(DISTINCT customer_id) FROM orders WHERE ordered_at LIKE '2025%'"),
+    ('number of people in Canada', "SELECT COUNT(*) FROM customers WHERE country='CA'"),
+    ('customers that bought nothing', 'SELECT * FROM customers WHERE id NOT IN (SELECT customer_id FROM orders)'),
+    ('how many refunds did we have', "SELECT COUNT(*) FROM orders WHERE status='refunded'"),
+    ('which month was best for sales', "SELECT strftime('%Y-%m',ordered_at),SUM(amount) FROM orders GROUP BY 1 ORDER BY 2 DESC LIMIT 1"),
     ('total amount', 'SELECT SUM(amount) FROM orders'),
     ('amount in 2024', "SELECT SUM(amount) FROM orders WHERE ordered_at LIKE '2024%'"),
     ('amount in August', "SELECT SUM(amount) FROM orders WHERE ordered_at LIKE '2024-08%'"),  # Only 2024 has an August.
@@ -146,7 +159,6 @@ def test_answers_match_handwritten_sql(shop, question, sql):
     'how many customers purchased more than once in total last fortnight',
     'top 5 customers',
     'total price of orders',
-    'revenue',
     'amount growth',
     'latest amount',
     'order value of refunds last leap year',
@@ -157,7 +169,10 @@ def test_answers_match_handwritten_sql(shop, question, sql):
     'orders under customer 5 or 6',
     'amount from customers over 50',
     'new orders',
-    'how many people',
+    'profit',
+    'revenue per employee',
+    'how much did we make on refunds and orders',
+    'who spends the least',
     'compare paid and refunded',
     'how many customers did not order more than twice',
 ])

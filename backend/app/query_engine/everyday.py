@@ -88,8 +88,88 @@ def between_dates(question, readings):
 def plan_question(question, catalog, today=None):
     answer = _plan(question, catalog, today)
     if answer.result.sql is None and re.search(r'\btotal\b', question, re.I):
-        return total_column(question, catalog, today) or answer
+        answer = total_column(question, catalog, today) or answer
+    if answer.result.sql is None:
+        # Only for questions that could not be read as written, so a name in the data always wins.
+        readings = []
+        plainer = colloquial(question, catalog, readings)
+        if plainer != question:
+            again = _plan(plainer, catalog, today)
+            if again.result.sql is None and re.search(r'\btotal\b', plainer, re.I):
+                again = total_column(plainer, catalog, today) or again
+            if again.result.sql is not None:
+                again.readings = [*dict.fromkeys([*readings, *again.readings])]
+                return again
     return answer
+
+
+MONEY = {'revenue', 'sale', 'amount', 'spend', 'spending', 'income', 'total', 'payment', 'turnover'}
+PEOPLE = {'customer', 'user', 'client', 'member', 'person', 'subscriber', 'account', 'patient', 'student'}
+
+
+def money_column(catalog):
+    """The one column that holds money taken, or None when there is a choice to make."""
+    from app.query_engine.compositional import numeric_fields
+    found = [(t, c.name) for t in catalog.tables for c in numeric_fields(catalog, t) if tokens(c.name) & MONEY and not tokens(c.name) & {'quantity', 'count', 'tax', 'discount', 'refund'}]
+    return found[0] if len(found) == 1 else None
+
+
+def colloquial(question, catalog, readings):
+    """Casual wording in the names this data uses. Each choice of a table or column is reported."""
+    from app.query_engine.context import vocabulary
+    known = vocabulary(catalog)
+    text = tidy(question).rstrip('?.! ')
+
+    def swap(pattern, new, meaning=None):
+        nonlocal text
+        found = re.search(pattern, text, re.I)
+        if found:
+            text = re.sub(r'\s+', ' ', re.sub(pattern, new, text, flags=re.I)).strip()
+            if meaning:
+                readings.append((found[0].strip(), meaning))
+        return bool(found)
+    swap(r"^(?:hey|hi|ok|so|please|gimme|give me|tell me|show me|i want to (?:know|see)|can you (?:tell|show|give) me|do you know|i'd like to (?:know|see))[ ,]+", '')
+    swap(r'^(?:the )?(?:headcount|head count) of ', 'how many ')
+    swap(r'\bwhats\b|\bwhat[\'’]s\b', 'what is')
+    everyone = [t for t in catalog.tables if tokens(t) & PEOPLE and len(tokens(t)) == 1]
+    who = phrase(everyone[0]) if len(everyone) == 1 else None
+    if who:
+        for word in ('folks?', 'people', 'shoppers?', 'persons?', 'buyers?', 'guys'):
+            if not tokens(word.strip('?')) & known:
+                swap(rf'\b{word}\b', who, f'the {everyone[0]} table')
+        swap(rf'^(?:who|which {who}) (?:spends?|spent|paid|pays) the most\b', f'{who} spending the most')
+        swap(rf'^((?:how many|number of) {who})(?: (?:have|has|did|who|that))? (?:signed up|joined|registered|sign up)$', r'\1', f'all rows in {everyone[0]}')
+    column = money_column(catalog)
+    if column:
+        name, meaning = phrase(column[1]), f'{column[0]}.{column[1]}, all rows unless you filter them'
+        swap(r'\bhow much(?: money)? (?:did|do|have|has) (?:we|i) (?:make|made|earn(?:ed)?|take in|taken in|bring in|brought in|sell|sold|collect(?:ed)?|get|got)\b', f'total {name}', meaning)
+        swap(r'\bhow much(?: money)? (?:we|i) (?:made|earned|took in|brought in|sold|collected|got)\b', f'total {name}', meaning)
+        if who:
+            swap(rf'^{who} spending the most\b|^(?:who are )?(?:the |our |my )?(?:biggest|top|best) spenders\b', f'top 10 {who} by {name}', meaning)
+        for word in ('revenue', 'sales', 'earnings', 'income', 'turnover', 'spending', 'spend', 'money'):
+            if singular(word) not in known:
+                swap(rf'\b{word}\b', name, meaning)
+        swap(rf'\b(?:what|which) (day|week|month|year) (?:was|is) (?:the )?best for {name}\b|\b(?:what|which) (?:was|is) (?:the |our )?best (day|week|month|year) for {name}\b',
+             lambda m: f'which {m[1] or m[2]} had the highest {name}')
+    swap(r'\btypical\b', 'average', 'the average')
+    places = [(t, c) for t, columns in catalog.samples.items() for c in columns if tokens(c) & {'country', 'city', 'region', 'state', 'location'}]
+    for table in everyone:
+        mine = [c for t, c in places if t == table]
+        if len(mine) == 1:
+            swap(rf'^where (?:do|are|did) (?:most of )?(?:the |our |my )?{phrase(table)}(?: (?:live|come from|based|located|from))?$', f'{phrase(table)} by {phrase(mine[0])}', f'{table}.{mine[0]}')
+    swap(r'\b(?:placed|made) an? (?:order|purchase)\b', 'purchased')
+    swap(r'\b(?:bought|purchased|ordered) nothing\b', 'never purchased')
+    swap(r'^how (?:is|are|was|were) (?:the |our |my )?(.+?) (?:trending|developing|going|doing)(?: over time)?$', r'\1 by month', 'shown for each month')
+    swap(r'^(.+?) (?:over time|trends?)$', r'\1 by month', 'shown for each month')
+    # "Refunds" where refunded is a stored value of one column.
+    for word in re.findall(r'\b[a-z]{4,}s\b', text, re.I):
+        stem = singular(word.casefold())
+        held = [(t, c, v) for t, columns in catalog.samples.items() for c, values in columns.items() for v in values if str(v).casefold() in (stem + 'ed', stem + 'd')]
+        if stem not in known and len(held) == 1:
+            table, field_, value = held[0]
+            swap(rf'\b{word}\b', f'{value} {phrase(table)}', f'{phrase(table)} with {field_} = {value}')
+    swap(r' (?:did|do|have) (?:we|you|i) (?:have|had|get|got|see|seen)$| (?:have|did) we$', '')
+    return text
 
 
 def total_column(question, catalog, today):
@@ -600,21 +680,37 @@ def _content(text, catalog):
     return found | {str(NUMBER[w]) for w in words(text) if w in NUMBER}
 
 
-FILLER = set('a an the of in on by for to me my our we i is are was were be do does did have has had how many much what which who whom where when show give get list tell find count number total sum average all there that this with and per each it its from at as please can could you'.split())
+FILLER = set('a an the of in on by for to me my our we i is are was were be do does did have has had how many much what which who whom where when show give get list tell find count number total sum average all there that this with and per each it its from at as please pls kindly thanks hi hey can could would you'.split())
+
+
+# Words that decide which calculation is meant. Losing or swapping one changes the answer.
+CONCEPTS = {
+    'low': r'lowest|fewest|least(?<!at least)|bottom|smallest|worst|min(?:imum)?|cheapest|slowest',
+    'high': r'highest|most(?<!at most)|top|largest|biggest|best|max(?:imum)?|greatest',
+    'average': r'average|avg|mean|typical', 'median': r'median', 'share': r'percent(?:age)?|%|share|proportion|fraction|ratio|rate',
+    'per': r'per|each|every', 'distinct': r'distinct|unique|different', 'change': r'growth|grow(?:n|ing)?|change|trend(?:ing)?|compared?|versus|vs',
+    'more': r'more than|over|above|at least|exceed(?:s|ing)?|greater|>', 'fewer': r'fewer than|less than|under|below|at most|<', 'or': r'or', 'and': r'and',
+    'not': r"not|no|never|nothing|none|without|except|excluding|exclude|other than|besides|apart from|\w+n['’]t",
+    'repeat': r'once|twice|again|repeat(?:ed)?|times', 'first': r'first|earliest|oldest', 'last': r'latest|newest|recent',
+}
 
 
 def changed_meaning(question, draft, catalog):
-    """(dropped, added) between a question and a rewording of it.
+    """(dropped, added, other) between a question and a rewording of it.
 
-    A word that means nothing here (synonyms, slang) may be replaced; a name, value, number,
-    negation or period may not disappear. Anything new is an assumption.
+    Dropped: a name, value, number, period or kind of calculation that went missing.
+    Added: one the person did not ask for. Other: remaining words that are simply gone,
+    which may be harmless (please) or may matter (left-handed), so a person has to look.
     """
     before, after = _content(tidy(question), catalog), _content(tidy(draft), catalog)
-    negative = r"\b(?:not|no|never|without|except|excluding|exclude|other than|besides|apart from)\b|n['’]t\b"
     period = r'\b(?:today|yesterday|day|week|month|quarter|year|last|this|since|before|after|until)(?:s|ly)?\b'
-    signs = lambda text: {bool(re.search(negative, text, re.I)), *(m.casefold() for m in re.findall(period, text, re.I))}
-    dropped = before - after - FILLER | (signs(question) ^ signs(draft))
-    return dropped, after - before - FILLER
+
+    def signs(text):
+        found = {name for name, pattern in CONCEPTS.items() if re.search(rf'(?<!\w)(?:{pattern})(?!\w)', text, re.I)}
+        return found | {singular(m.casefold()) for m in re.findall(period, text, re.I)}
+    one, two = signs(question), signs(draft)
+    other = tokens(question.casefold()) - tokens(draft.casefold()) - FILLER
+    return before - after - FILLER | one - two, after - before - FILLER | two - one, other
 
 
 def starters(catalog):
