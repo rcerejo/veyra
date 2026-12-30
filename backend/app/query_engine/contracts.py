@@ -9,7 +9,7 @@ import re
 from app.query_engine.naming import singular, words
 from app.schemas.analysis import Metric
 
-BASE = ('count', 'sum', 'average', 'median', 'max', 'min', 'count_distinct', 'repeat', 'returning', 'first')
+BASE = ('count', 'sum', 'average', 'median', 'max', 'min', 'count_distinct', 'repeat', 'returning', 'first', 'elapsed')
 
 
 class DefinitionError(ValueError):
@@ -111,7 +111,7 @@ class Definitions:
 
     def same_as(self, metric):
         """A saved definition of exactly this measure, so an answer can show it."""
-        fields = ('kind', 'table', 'column', 'only', 'days', 'start')
+        fields = ('kind', 'table', 'column', 'only', 'days', 'start', 'first', 'summary', *(['date'] if metric.kind == 'elapsed' else []))
         return next((m for m in self.metrics.values() if not m.only and m.default_days is None and all(getattr(m, f) == getattr(metric, f) for f in fields)), metric)
 
 
@@ -142,8 +142,13 @@ def check_metric(metric, catalog, local=False):
         column(metric.date, 'the date')
     for rule in metric.only:
         column(f'{rule.table}.{rule.column}', 'a condition')
-        if metric.kind in ('returning', 'first') and rule.table != metric.table:
+        if (metric.kind in ('returning', 'first') or metric.first) and rule.table != metric.table:
             raise DefinitionError(f'{metric.name}: conditions here have to be on {metric.table}.')
+    if metric.kind == 'elapsed' and metric.first:
+        start = date_place(metric).split('.')[0]
+        path = route(catalog, metric.table, start)
+        if not path or len(path[-1][1]) != 1:
+            raise DefinitionError(f'{metric.name}: the first of {metric.table} needs a date of something those rows belong to.')
     if metric.kind == 'returning' and metric.start != 'first':
         table, _, name = metric.start.partition('.')
         if table not in catalog.tables or name not in {c.name for c in catalog.tables[table].columns}:

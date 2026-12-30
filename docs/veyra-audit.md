@@ -83,6 +83,6 @@ Veyra has **no tenants**, users or roles, so "no cross-tenant violations" cannot
 | --- | --- | --- |
 | Some everyday wordings of simple and joined questions are declined or, less often, misread | the largest remaining risk: 2 of 45 held-out answers were wrong on the latest version. Each answer now says [how it was read](benchmark-report.md#checking-how-a-question-was-read), but the automatic check caught neither | Medium, continuing |
 | Definitions are typed by a person and nobody approves them | a wrong definition gives a consistently wrong answer | Medium |
-| No measure of the time between two events ("days from signup to first order") | declined | Small |
+| Time between two dates reaches the first later row only ("signup to first order"), not the second, last or next ("days between orders") | declined | Small |
 | Two measures in one question when only one is defined | declined | Small |
 | SQLite only; dates are UTC calendar days | no live warehouse | Large |

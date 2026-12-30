@@ -72,6 +72,14 @@ def add_up(definitions, name):
     return metric.kind in ADDS_UP
 
 
+def counts(definitions, name):
+    """Whether having no rows makes a measure zero, as for a total, and not unknown, as for an average or a rate."""
+    metric = definitions[name]
+    if metric.kind == 'difference':
+        return counts(definitions, metric.of) and counts(definitions, metric.minus)
+    return metric.kind in (*ADDS_UP, 'count_distinct', 'first')
+
+
 class Source:
     """One table and the joins up from it."""
     def __init__(self, catalog, table, filtered=()):
@@ -226,6 +234,9 @@ class Compiler:
         metric = self.known[name]
         if metric.kind in ('returning', 'first'):
             return self.cohort(metric, window, places, filters, related)
+        if metric.kind == 'elapsed' and metric.first:
+            groups, gap, text, where = self.first_gap(metric, window, places, filters, related)
+            return self.summed(metric.summary, groups, gap, text, [*where, f'{gap} IS NOT NULL'])
         metric, table = self.home(metric, places)
         if metric.id not in self.used:
             self.used.append(metric.id)
@@ -247,12 +258,65 @@ class Compiler:
         if metric.kind == 'repeat':
             inner = self.select([*groups, ('person', column), ('times', 'COUNT(*)')], source, [*where, f'{column} IS NOT NULL'], len(groups) + 1)
             return [(a, quote(a)) for a, _ in groups], '100.0 * SUM(times >= 2) / COUNT(*)', f'FROM ({inner})', []
+        if metric.kind == 'elapsed':
+            self.dates.append(f'{metric.table}.{metric.column}')
+            return self.summed(metric.summary, groups, self.days(source.column(date_place(metric)), column), source, where)
         if metric.kind == 'median':
+            return self.summed('median', groups, column, source, where)
+        value = {'count': 'COUNT(*)', 'sum': f'SUM({column})', 'average': f'AVG({column})', 'max': f'MAX({column})', 'min': f'MIN({column})', 'count_distinct': f'COUNT(DISTINCT {column})'}[metric.kind]
+        return groups, value, source.sql(), where
+
+    @staticmethod
+    def days(start, end):
+        return f'CAST(JULIANDAY(DATE({end})) - JULIANDAY(DATE({start})) AS INTEGER)'
+
+    def summed(self, how, groups, column, source, where):
+        """One figure for a column or expression: its average, middle, highest or lowest value."""
+        if how == 'median':
             over = f"PARTITION BY {', '.join(e for _, e in groups)} " if groups else ''
             inner = self.select([*groups, ('amount', column), ('place', f'ROW_NUMBER() OVER ({over}ORDER BY {column})'), ('n', f"COUNT(*) OVER ({over.strip()})")], source, [*where, f'{column} IS NOT NULL'])
             return [(a, quote(a)) for a, _ in groups], 'AVG(amount)', f'FROM ({inner})', ['place IN ((n + 1) / 2, (n + 2) / 2)']
-        value = {'count': 'COUNT(*)', 'sum': f'SUM({column})', 'average': f'AVG({column})', 'max': f'MAX({column})', 'min': f'MIN({column})', 'count_distinct': f'COUNT(DISTINCT {column})'}[metric.kind]
-        return groups, value, source.sql(), where
+        return groups, f"{ {'average': 'AVG', 'max': 'MAX', 'min': 'MIN'}[how]}({column})", source if isinstance(source, str) else source.sql(), where
+
+    def first_gap(self, metric, window, places, filters, related):
+        """Days from a date each person has once to their first row, with a row for everyone who has the date."""
+        if metric.id not in self.used:
+            self.used.append(metric.id)
+        begins, ends = date_place(metric), f'{metric.table}.{metric.column}'
+        self.dates += [begins, ends]
+        inner, source = Source(self.catalog, metric.table, self.filtered), Source(self.catalog, begins.split('.')[0], self.filtered)
+        for name, columns in places:
+            if reach(self.catalog, source.table, columns) is None:
+                raise PlanError(f'{metric.name} cannot be split or filtered by {name.lower()}: each {phrase(source.table)} row counts once, and is not linked to one {name.lower()}.')
+        child, pairs, _ = route(self.catalog, metric.table, source.table)[-1]
+        person = inner.column(f'{child}.{pairs[0][0]}')
+        keep = [f'{person} IS NOT NULL', *[test(as_filter(r), inner.column(f'{r.table}.{r.column}')) for r in metric.only], *inner.guards()]
+        first = f"(SELECT {person} AS person, MIN({inner.column(ends)}) AS ended {inner.sql()} WHERE {' AND '.join(keep)} GROUP BY 1) AS firsts"
+        started, groups = source.column(begins), self.splits(source)
+        where = [test(f, source.column(reach(self.catalog, source.table, f.columns))) for f in filters] + [self.related(source, r) for r in related]
+        where += between(started, window) + source.guards()
+        if self.plan.grain:
+            groups.append((self.plan.grain, bucket(self.plan.grain, started)))
+        text = f"{source.sql()} LEFT JOIN {first} ON {quote('firsts')}.\"person\" = {field(f'{source.table}.{pairs[0][1]}')}"
+        return groups, self.days(started, f'{quote("firsts")}."ended"'), text, where
+
+    def gaps(self):
+        """For times between two dates, in each period: a query for how many have no second date, and how many run backwards."""
+        found, plan = [], self.plan
+        for name in plan.metrics:
+            metric = self.known[name]
+            if metric.kind != 'elapsed':
+                continue
+            for window in (plan.window, plan.compare) if plan.compare else (plan.window,):
+                whole = Compiler(plan.model_copy(update={'splits': [], 'grain': None}), self.catalog, self.known, self.today, self.filtered)
+                if metric.first:
+                    _, gap, text, where = whole.first_gap(metric, window, [(f.name, f.columns) for f in plan.filters], plan.filters, plan.related)
+                else:
+                    whole.known.metrics[name] = metric.model_copy(update={'summary': 'average'})
+                    _, average, text, where = whole.measure(name, window)
+                    gap = average.removeprefix('AVG')
+                found.append((name, window, self.select([('everyone', 'COUNT(*)'), ('without', f'SUM({gap} IS NULL)'), ('backwards', f'SUM({gap} < 0)'), ('same_day', f'SUM({gap} = 0)')], text, where)))
+        return found
 
     def cohort(self, metric, window, places, filters, related):
         """People counted from a first row or a signup date, and whether they came back in time."""
@@ -378,7 +442,9 @@ class Compiler:
         ranks = {'value': main, 'change': quote('change'), 'percent': quote('change_percent')}
         if plan.compare:
             before = quote(slug(plan.metrics[0]) + '_before')
-            extra = [('change', f'COALESCE({main}, 0) - COALESCE({before}, 0)'), ('change_percent', f'100.0 * (COALESCE({main}, 0) - {before}) / NULLIF(ABS({before}), 0)')]
+            # No sales is a total of zero. No orders is not an average of zero, so there is no change to work out.
+            now = f'COALESCE({main}, 0)' if counts(self.known, plan.metrics[0]) else main
+            extra = [('change', f'{now} - ' + (f'COALESCE({before}, 0)' if now != main else before)), ('change_percent', f'100.0 * ({now} - {before}) / NULLIF(ABS({before}), 0)')]
             values = [v for m in plan.metrics for v in (quote(slug(m)), quote(slug(m) + '_before'))]
         elif plan.show == 'growth':
             if not plan.grain or plan.grain == 'weekday':

@@ -6,6 +6,8 @@ is reported as a change.
 from datetime import date, timedelta
 
 from app.query_engine.analysis import add_up, slug
+from app.query_engine.contracts import date_place
+from app.query_engine.naming import phrase
 from app.query_engine.reading import periods_words
 
 SIGN = {'gt': 'more than', 'gte': 'at least', 'lt': 'less than', 'lte': 'at most'}
@@ -58,10 +60,29 @@ def said(filter_):
     return f"{filter_.name.lower()} {'is not' if filter_.operator == 'not_in' else 'is'} {listed}"
 
 
+def dated_by(plan, known):
+    """Which of its two dates a period applies to, for the time between two events."""
+    metric = known[plan.metrics[0]]
+    return phrase(date_place(metric).split('.')[1]) if metric.kind == 'elapsed' else None
+
+
+def gap_notes(metric, row, window=None):
+    """Who is not in a figure for the time between two events, and for how many it runs backwards."""
+    of = f' for {period(window, True)}' if window else ''
+    notes, noun = [], phrase(date_place(metric).split('.')[0] if metric.first else metric.table)
+    if row['without']:
+        what = f"no {metric.name.split(' to ', 1)[-1]} yet" if metric.first else 'only one of the two dates'
+        notes.append(f"{row['without']:,} of {row['everyone']:,} {noun} have {what}, so they are not in {'the figure' + of if of else 'this figure'}.")
+    counted = row['everyone'] - (row['without'] or 0)
+    if counted and row['same_day'] == counted:
+        return notes, ['Both dates fall on the same day every time. This counts whole days, so it cannot show hours or minutes.']
+    return notes, [f"In {row['backwards']:,} of the {counted:,} counted{of}, the second date is before the first, which counts as a negative number of days."] if row['backwards'] else []
+
+
 def scope(plan, known):
     """What the figures cover, one line per choice."""
     spelled = lambda w: dates(w) if w.label in (None, dates(w)) else f'{w.label} ({dates(w)})'
-    lines = [f"Period: {spelled(plan.window)}" if plan.window else 'Period: all dates']
+    lines = [f"Period: {spelled(plan.window)}" + (f', by {by}' if (by := dated_by(plan, known)) else '') if plan.window else 'Period: all dates']
     if plan.compare:
         lines.append(f'Compared with: {spelled(plan.compare)}' + (f', averaged over {plan.compare_average} periods' if plan.compare_average else ''))
     lines += [f"{'Share of' if f.part else 'Only'} rows where {said(f)}" for f in plan.filters]
@@ -94,7 +115,8 @@ def reading(plan, known):
         parts.append((f'{order} first' if not n else f'only the {order}' if n == 1 else f'the {n} with the {order}') + (f' within each {plan.rank.within.lower()}' if plan.rank.within else ''))
     spelled = lambda w: dates(w) if w.label in (None, '', dates(w)) else f'{w.label} ({dates(w)})'
     if plan.window or not any(r.window for r in plan.related):
-        parts.append(spelled(plan.window) if plan.window else 'all dates')
+        by = dated_by(plan, known)
+        parts.append((f'{by} in ' if by else '') + spelled(plan.window) if plan.window else 'all dates')
     if plan.compare:
         parts.append(f'compared with {spelled(plan.compare)}' + (f', averaged over {plan.compare_average} periods' if plan.compare_average else ''))
     return ', '.join([text, *parts]) + '.'
@@ -124,14 +146,15 @@ def unfinished(plan, today):
     if not (now and before and now.start and now.end and now.start <= today.isoformat() < (date.fromisoformat(now.end) - timedelta(days=1)).isoformat()) or plan.compare_average:
         return ''
     unit = {'this month': 'month', 'this quarter': 'quarter', 'this year': 'year'}.get(now.label)
-    return f' {period(now)[0].upper()}{period(now)[1:]} is not over, so it has fewer days to count than {period(before, True)}.' + (f' For equal lengths, ask for "{unit} to date vs last {unit}".' if unit else '')
+    return f' {period(now, True)[0].upper()}{period(now, True)[1:]} is not over, so it has fewer days to count than {period(before, True)}.' + (f' For equal lengths, ask for "{unit} to date vs last {unit}".' if unit else '')
 
 
 def tell(plan, known, rows, today):
     """One or two sentences with the main figures."""
     metric = known[plan.metrics[0]]
     main, unit = slug(metric.id), metric.unit
-    where = f' {period(plan.window)}' if plan.window else ' over all dates' if unit != 'date' else ''
+    by = dated_by(plan, known)
+    where = (f' with {by}' if by else '') + f' {period(plan.window)}' if plan.window else ' over all dates' if unit != 'date' else ''
     narrowed = ', where ' + ' and '.join(said(f) for f in plan.filters if not f.part) if any(not f.part for f in plan.filters) else ''
     narrowed += ''.join(f', {r.label}' for r in plan.related if not r.part)
     if not rows:
@@ -142,6 +165,9 @@ def tell(plan, known, rows, today):
     if plan.show == 'groups':
         count = next(iter(first.values()))
         test = periods_words((plan.threshold.operator, plan.threshold.value if plan.threshold.value % 1 else int(plan.threshold.value)))
+        if metric.kind == 'elapsed':
+            wait = metric.name.split(' days ', 1)[-1]
+            return f'{number(count)} {plan.splits[0].name.lower()}{"" if count == 1 else "s"} took {test} days {wait}{where}{narrowed}.'
         return f'{number(count)} {plan.splits[0].name.lower()}{"" if count == 1 else "s"} had {metric.name.lower()} of {test}{where}{narrowed}.'
     if plan.show == 'top_share':
         return f"The top {plan.rank.limit} by {metric.name.lower()} made up {number(first['share_percent'])}% of it{where}{narrowed}: {number(first[main], unit)} of {number(first[main + '_of_all'], unit)}."
@@ -158,6 +184,10 @@ def tell(plan, known, rows, today):
             return f'There is no {metric.name.lower()} to report{where}{narrowed}: nothing was recorded, which is not the same as zero.' if unit != 'percent' else f'{metric.name} cannot be worked out{where}{narrowed}: there is nothing to divide by.'
         if plan.compare:
             before = first[main + '_before']
+            if first['change'] is None:
+                empty = [period(w) for w, v in ((plan.window, first[main]), (plan.compare, before)) if v is None]
+                known_ = f' It was {number(first[main] if before is None else before, unit)} {period(plan.window if before is None else plan.compare)}.' if len(empty) == 1 else ''
+                return f'{metric.name} cannot be compared{narrowed}: there is none to report {" or ".join(empty)}.{known_}'
             text = f'{metric.name} was {number(first[main], unit)}{where}{narrowed}, compared with {number(before, unit)} {period(plan.compare)}: {moved(first["change"], first["change_percent"], unit)}.' + unfinished(plan, today)
             return text
         text = f'{metric.name}{where}{narrowed}: {number(first[main], unit)}.'

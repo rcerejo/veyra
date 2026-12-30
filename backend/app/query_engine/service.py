@@ -24,7 +24,7 @@ from app.query_engine.ranking import tie_note
 from app.query_engine.contracts import DefinitionError, Definitions
 from app.query_engine.reading import Reader, Unread, from_composition
 from app.query_engine.semantic import _date_column
-from app.query_engine.telling import labels as analysis_labels, reading as restate, scope as analysis_scope, tell, tell_rows
+from app.query_engine.telling import gap_notes, labels as analysis_labels, reading as restate, scope as analysis_scope, tell, tell_rows
 from app.query_engine import everyday
 from app.query_engine.rereading import describe, doubts
 from app.query_engine.compositional import validate_coverage, CoverageError, ref
@@ -218,6 +218,13 @@ class QueryService:
             count = self.adapter.execute_readonly(self._scope(validate_sql(missing, catalog), catalog, request.apply_filters)[0], 1, self.settings.query_timeout_seconds)[1][0]['missing']
             if count and count > 0:
                 notes.append(f"{count} more in {phrase(plan.splits[0].columns[0].split('.')[0])} had nothing at all, so {'it is' if count == 1 else 'they are'} not ranked.")
+        backwards = []
+        for m, window, pairs in Compiler(plan, catalog, known, today, filtered).gaps():
+            left, turned = gap_notes(every[m], self.adapter.execute_readonly(self._scope(validate_sql(pairs, catalog), catalog, request.apply_filters)[0], 1, self.settings.query_timeout_seconds)[1][0], window if plan.compare else None)
+            notes += left
+            backwards += turned
+            if left and every[m].first and (plan.grain or window != plan.window):
+                notes.append('Recent periods can look quicker than they are, because those still waiting are not counted yet.')
         listed = []
         for m in [*plan.metrics, *used, *[x for m in plan.metrics for x in (every[m].of, every[m].by, every[m].minus) if x]]:
             if every[m].description and m not in [d.id for d in listed]:
@@ -229,7 +236,7 @@ class QueryService:
             metadata=QueryMetadata(source='semantic', duration_ms=round((time.perf_counter() - started) * 1000, 2), row_count=len(rows), truncated=truncated),
             explanation=' '.join(filter(None, notes)), interpretations=[*interpretations, *[Interpretation(phrase=p, meaning=m, source='built_in') for p, m in reader.readings]],
             labels={k: v for k, v in analysis_labels(plan, every).items() if k in columns}, filters_applied=applied,
-            answer=tell(plan, every, rows, today), definitions=listed, scope=analysis_scope(plan, every), continued=reader.follows)
+            answer=' '.join([tell(plan, every, rows, today), *backwards]), definitions=listed, scope=analysis_scope(plan, every), continued=reader.follows)
 
     @staticmethod
     def _other_dates(old, plan):

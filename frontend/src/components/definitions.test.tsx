@@ -19,6 +19,7 @@ describe('business definitions', () => {
   it('explains a rate by the names of its parts', () => {
     const all = [{ id: 'a', name: 'Refunds', kind: 'count', table: 'r' }, { id: 'b', name: 'Orders', kind: 'count', table: 'o' }]
     expect(describeMetric({ id: 'c', name: 'Refund rate', kind: 'ratio', of: 'a', by: 'b' }, all)).toBe('Refunds divided by orders.')
+    expect(describeMetric({ id: 'd', name: 'Activation', kind: 'elapsed', table: 'orders', column: 'placed_on', date: 'customers.joined_on', first: true }, [])).toBe('Average days from customers.joined_on to the first orders.placed_on.')
   })
   it('refuses files that hold something else', () => {
     expect(readDefinitions('{"metrics":[{"id":"a"}]}', context).metrics).toHaveLength(1)

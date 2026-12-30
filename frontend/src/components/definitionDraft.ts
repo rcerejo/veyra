@@ -26,9 +26,10 @@ export function describeMetric(metric: MetricContract, all: MetricContract[]): s
   const place = `${metric.table}.${metric.column}`
   const text = metric.kind === 'ratio' ? `${named(metric.of)} divided by ${named(metric.by)}` : metric.kind === 'difference' ? `${named(metric.of)} less ${named(metric.minus)}`
     : metric.kind === 'count' ? `rows of ${metric.table}` : metric.kind === 'count_distinct' ? `different ${place}` : metric.kind === 'sum' ? `${place} added up`
-    : metric.kind === 'returning' ? `share of ${place} that come back within ${metric.days} days` : metric.kind === 'repeat' ? `share of ${place} with more than one row` : `${metric.kind} of ${place}`
+    : metric.kind === 'returning' ? `share of ${place} that come back within ${metric.days} days` : metric.kind === 'repeat' ? `share of ${place} with more than one row`
+    : metric.kind === 'elapsed' ? `${metric.summary ?? 'average'} days from ${metric.date} to ${metric.first ? 'the first ' : ''}${place}` : `${metric.kind} of ${place}`
   const rules = (metric.only ?? []).map(rule => `${rule.keep === 'except' ? 'without' : 'only'} ${rule.column} = ${rule.values.map(value => value ?? 'empty').join(' or ')}`)
-  const sentence = [text, ...rules].join(', ') + (metric.date ? `, dated by ${metric.date}` : '') + '.'
+  const sentence = [text, ...rules].join(', ') + (metric.date && metric.kind !== 'elapsed' ? `, dated by ${metric.date}` : '') + '.'
   return sentence[0].toUpperCase() + sentence.slice(1)
 }
 
