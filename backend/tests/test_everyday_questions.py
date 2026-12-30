@@ -146,12 +146,9 @@ def test_answers_match_handwritten_sql(shop, question, sql):
     'amount in March',                                  # Two years have a March.
     'customers from US or paid',                        # Values of different fields.
     'orders not from Atlantis',
-    'orders not refunded and not pending',
-    'percentage of refunded orders',                    # Out of what?
     'percentage of customers who like pizza',
     'average price per customer',                       # A price is not spread over people.
     'how many active customers',                        # No period.
-    'amount in March 2024 vs April 2024 by country',
     'median order value by country',
     'customers who never shared',
     'customers who ordered books',
@@ -179,6 +176,19 @@ def test_answers_match_handwritten_sql(shop, question, sql):
 def test_unclear_questions_ask(shop, question):
     body = shop(question)
     assert body.get('status') == 'clarification_required', (body.get('sql'), body.get('interpretations'))
+
+
+# These were declined until a plan could hold them. The figures are checked, not just the reply.
+def test_questions_that_used_to_be_declined_are_right(shop):
+    assert same(shop('how many orders not refunded and not pending')['rows'], shop.truth("SELECT COUNT(*) FROM orders WHERE status IS NULL OR status NOT IN ('refunded','pending')"))
+    assert same(shop('orders not refunded and not pending')['rows'], shop.truth("SELECT COUNT(*) FROM orders WHERE status IS NULL OR status NOT IN ('refunded','pending')"))
+    share = shop('percentage of refunded orders')
+    assert round(share['rows'][0]['share_percent'], 6) == round(shop.truth("SELECT 100.0*SUM(status IS 'refunded')/COUNT(*) FROM orders")[0][0], 6)
+    assert 'of 400' in share['answer']  # Out of what is said, not assumed silently.
+    grouped = shop('amount in March 2024 vs April 2024 by country')
+    truth = {c: (a, b) for c, a, b in shop.truth(f"SELECT c.country, SUM(CASE WHEN ordered_at LIKE '2024-03%' THEN amount END), SUM(CASE WHEN ordered_at LIKE '2024-04%' THEN amount END) {JOIN} WHERE ordered_at LIKE '2024-03%' OR ordered_at LIKE '2024-04%' GROUP BY 1")}
+    got = {r['country']: tuple(v for k, v in r.items() if k.startswith('sum_'))[:2] for r in grouped['rows']}
+    assert got.keys() == truth.keys() and all(abs((x or 0) - (y or 0)) < .01 for c in truth for x, y in zip(got[c], truth[c]))
 
 
 def test_a_month_means_the_one_in_the_data(shop):

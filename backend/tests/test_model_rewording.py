@@ -29,7 +29,10 @@ def test_a_faithful_rewording_is_answered_and_shown(ask):
     assert body['status'] == 'clarification_required' and body['suggestions'][0] == 'How many users by country'
     # "kindly" may be dropped harmlessly, but only a person can tell it from "left-handed".
     assert ask('how many left-handed users', 'How many users are there')['suggestions'][0] == 'How many users are there'
-    question = 'of all our users, tell me please how many there are from US'
+    # Once reworded by the model, now read directly; the answer is the same.
+    body = ask('of all our users, tell me please how many there are from US', 'How many users from US')
+    assert list(body['rows'][0].values()) == [1]
+    question = 'US, that is where how many users are from'
     body = ask(question, 'How many users from US')
     assert list(body['rows'][0].values()) == [1] and body['question'] == question
     assert body['interpretations'][0] == {'phrase': question, 'meaning': 'How many users from US', 'source': 'model'}

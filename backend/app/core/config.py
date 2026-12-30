@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -25,6 +26,8 @@ class Settings(BaseSettings):
     enable_admin_jobs: bool = False
     sql_examples_path: Path | None = None
     prefer_model_sql: bool = False
+    # What "today" and "last month" are counted from. Unset means the real date.
+    today: date | None = None
 
     @field_validator('sql_examples_path',mode='before')
     @classmethod

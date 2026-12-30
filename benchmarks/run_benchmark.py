@@ -172,12 +172,17 @@ def numbers(text):
     return [float(n.replace(',', '')) for n in re.findall(r'(?<![\w.])-?\d[\d,]*(?:\.\d+)?', text)]
 
 
+NUMBER_WORDS = {w: n for n, w in enumerate('zero one two three four five six seven eight nine ten eleven twelve'.split())}
+
+
 def unfounded(text, body, case):
     """Figures in the written answer that are in neither the result, the query nor the question."""
     cells = [v for r in body['rows'] for v in r.values() if isinstance(v, (int, float))]
     known = numbers(' '.join([case['question'], *case['history'], body['sql'], ' '.join(str(v) for r in body['rows'] for v in r.values()), ' '.join(re.findall(r'\d+', body['sql'])),
         ' '.join(i['meaning'] for i in body['interpretations'])])) + [len(body['rows']), len(body['columns'])]
+    known += [NUMBER_WORDS[w] for w in re.findall(r'[a-z]+', ' '.join([case['question'], *case['history']]).casefold()) if w in NUMBER_WORDS]
     odd = []
+    text = re.sub(r'\b\d{4}-\d{2}(?:-\d{2})?\b', ' ', text)  # Dates are checked through the result, not as figures.
     for word in re.findall(r'(?<![\w.])-?\d[\d,]*(?:\.\d+)?', text):
         value, places = float(word.replace(',', '')), len(word.split('.')[1]) if '.' in word else 0
         if not any(abs(abs(value) - abs(k)) <= .5 * 10 ** -places + 1e-9 for k in [*cells, *known]):
@@ -212,7 +217,7 @@ def score(case, status, body):
         text = ' '.join(filter(None, [body.get('answer'), body.get('explanation')]))
         v['unfounded'] = unfounded(text, body, case) + CAUSAL.findall(text)
         v['faithful'] = not v['unfounded']
-        cells = [c for c in (list(body['rows'][0].values()) if body['rows'] else [])]
+        cells = [c for r in body['rows'] for c in r.values()]
         v['states_result'] = bool(body.get('answer')) and (not cells or any(c is not None and (str(c).casefold() in text.casefold() or isinstance(c, (int, float)) and any(abs(n - c) <= max(.51, abs(c) * .006) for n in numbers(text))) for c in cells) or all(c is None for c in cells))
     else:
         v['unfounded'], v['faithful'], v['states_result'] = [], None, None

@@ -1,0 +1,180 @@
+"""Saying what was found, using only the rows, the plan and the definitions.
+
+Every figure in these sentences is a cell of the result. Nothing here explains a cause: a change
+is reported as a change.
+"""
+from datetime import date, timedelta
+
+from app.query_engine.analysis import slug
+from app.query_engine.reading import periods_words
+
+SIGN = {'gt': 'more than', 'gte': 'at least', 'lt': 'less than', 'lte': 'at most'}
+
+
+def number(value, unit='number'):
+    if value is None:
+        return 'nothing'
+    if isinstance(value, str):
+        return value
+    text = f'{value:,}' if isinstance(value, int) else f'{value:,.2f}' if unit == 'currency' or abs(value) >= 100 else f'{value:,.2f}'.rstrip('0').rstrip('.')
+    return text + '%' if unit == 'percent' else text
+
+
+def name(value):
+    return '(not recorded)' if value is None else str(value)
+
+
+def dates(window):
+    """The exact first and last day."""
+    last = (date.fromisoformat(window.end) - timedelta(days=1)).isoformat() if window.end else None
+    if window.start and last:
+        return window.start if window.start == last else f'{window.start} to {last}'
+    return f'from {window.start}' if window.start else f'up to {last}'
+
+
+def period(window, after_with=False):
+    """The window as it reads in a sentence."""
+    label = window.label
+    if not label:
+        return dates(window)
+    if label.startswith('last ') and label[5:6].isdigit():
+        label = f'the {label}'
+    plain = after_with or ' to ' in label or label.split()[0] in ('last', 'this', 'since', 'before', 'after', 'through', 'today', 'yesterday', 'year', 'month', 'quarter')
+    return label if plain else f'in {label}'
+
+
+def said(filter_):
+    listed = ' or '.join(name(v) for v in filter_.values)
+    if filter_.operator in SIGN:
+        return f'{filter_.name.lower()} {SIGN[filter_.operator]} {listed}'
+    if filter_.operator == 'between':
+        low, high = (filter_.values + [None])[:2]
+        from app.schemas.analysis import Window
+        return f"{filter_.name.lower()} {dates(Window(start=low, end=high))}"
+    return f"{filter_.name.lower()} {'is not' if filter_.operator == 'not_in' else 'is'} {listed}"
+
+
+def scope(plan, known):
+    """What the figures cover, one line per choice."""
+    lines = [f"Period: {plan.window.label or 'as asked'} ({dates(plan.window)})" if plan.window else 'Period: all dates']
+    if plan.compare:
+        lines.append(f"Compared with: {plan.compare.label or 'the period before'} ({dates(plan.compare)})" + (f', averaged over {plan.compare_average} periods' if plan.compare_average else ''))
+    lines += [f"{'Share of' if f.part else 'Only'} rows where {said(f)}" for f in plan.filters]
+    lines += [f"{'Share of' if r.part else 'Only'} {r.label}" for r in plan.related]
+    by = [s.name.lower() for s in plan.splits] + ([{'weekday': 'day of the week'}.get(plan.grain, plan.grain)] if plan.grain else [])
+    if by and plan.show not in ('groups', 'top_share'):
+        lines.append('Split by ' + ' and '.join(by))
+    if plan.threshold and plan.threshold.on == 'value':
+        lines.append(f'{known[plan.metrics[0]].name} {periods_words((plan.threshold.operator, plan.threshold.value if plan.threshold.value % 1 else int(plan.threshold.value)))}')
+    return lines
+
+
+def labels(plan, known):
+    found = {slug(s.name): s.name for s in plan.splits}
+    if plan.grain:
+        found[plan.grain] = {'weekday': 'Day of the week'}.get(plan.grain, plan.grain.capitalize())
+    for m in plan.metrics:
+        found |= {slug(m): known[m].name, slug(m) + '_before': f"{known[m].name}, {plan.compare.label if plan.compare and plan.compare.label else 'before'}", slug(m) + '_of_all': f'{known[m].name}, all', 'average_' + slug(m): f'Average {known[m].name.lower()}'}
+    return found | {'change': 'Change', 'change_percent': 'Change (%)', 'share_percent': 'Share (%)', 'running_total': 'Running total'}
+
+
+def moved(change, percent, unit):
+    if change is None or change == 0:
+        return 'no change'
+    way = 'up' if change > 0 else 'down'
+    if unit == 'percent':
+        return f'{way} {number(abs(change))} percentage points'
+    return f'{way} {number(abs(change), unit)}' + (f' ({number(abs(percent))}%)' if percent is not None else '')
+
+
+def tell(plan, known, rows, today):
+    """One or two sentences with the main figures."""
+    metric = known[plan.metrics[0]]
+    main, unit = slug(metric.id), metric.unit
+    where = f' {period(plan.window)}' if plan.window else ' over all dates' if unit != 'date' else ''
+    narrowed = ', where ' + ' and '.join(said(f) for f in plan.filters if not f.part) if any(not f.part for f in plan.filters) else ''
+    narrowed += ''.join(f', {r.label}' for r in plan.related if not r.part)
+    if not rows:
+        return f'No rows match{where}{narrowed}.'
+    first = rows[0]
+    groups = [slug(s.name) for s in plan.splits] + ([plan.grain] if plan.grain else [])
+    called = lambda row: ' / '.join(name(row[g]) for g in groups)
+    if plan.show == 'groups':
+        count = next(iter(first.values()))
+        test = periods_words((plan.threshold.operator, plan.threshold.value if plan.threshold.value % 1 else int(plan.threshold.value)))
+        return f'{number(count)} {plan.splits[0].name.lower()}{"" if count == 1 else "s"} had {metric.name.lower()} of {test}{where}{narrowed}.'
+    if plan.show == 'top_share':
+        return f"The top {plan.rank.limit} by {metric.name.lower()} made up {number(first['share_percent'])}% of it{where}{narrowed}: {number(first[main], unit)} of {number(first[main + '_of_all'], unit)}."
+    if plan.show == 'share' and not groups:
+        part = ' and '.join([*[said(f) for f in plan.filters if f.part], *[r.label for r in plan.related if r.part]])
+        return f"{number(first['share_percent'])}% of {metric.name.lower()}{where}{narrowed}: {number(first[main], unit)} of {number(first[main + '_of_all'], unit)}, counting {part}."
+    if plan.show == 'mean':
+        value = 'average_' + main
+        lead = f'On average, {metric.name.lower()} was {number(first[value], unit)} per {plan.grain}{where}{narrowed}.' if len(rows) == 1 else f'Average {metric.name.lower()} per {plan.grain}, for {len(rows)} groups{where}{narrowed}.'
+        return lead + f' Each {plan.grain} with data counts once.'
+    if not groups:
+        if all(v is None for v in first.values()):
+            return f'There is no {metric.name.lower()} to report{where}{narrowed}: nothing was recorded, which is not the same as zero.' if unit != 'percent' else f'{metric.name} cannot be worked out{where}{narrowed}: there is nothing to divide by.'
+        if plan.compare:
+            before = first[main + '_before']
+            text = f'{metric.name} was {number(first[main], unit)}{where}{narrowed}, compared with {number(before, unit)} {period(plan.compare)}: {moved(first["change"], first["change_percent"], unit)}.'
+            return text
+        text = f'{metric.name}{where}{narrowed}: {number(first[main], unit)}.'
+        for other in plan.metrics[1:]:
+            text += f' {known[other].name}: {number(first[slug(other)], known[other].unit)}.'
+        return text
+    by = ' and '.join([s.name.lower() for s in plan.splits] + ([plan.grain] if plan.grain else []))
+    if plan.compare:
+        order = [r for r in rows if r['change'] is not None]
+        if not order:
+            return f'{metric.name} by {by}{where}{narrowed}: {len(rows)} rows.'
+        up, down = max(order, key=lambda r: r['change']), min(order, key=lambda r: r['change'])
+        lead = f'{metric.name} by {by}{where} compared with {period(plan.compare, True)}{narrowed}.'
+        if plan.rank:
+            row = rows[0]
+            return f"{lead} First: {called(row)}, {moved(row['change'], row['change_percent'], unit)}, to {number(row[main], unit)}."
+        parts = []
+        if up['change'] > 0:
+            parts.append(f"largest rise: {called(up)}, {moved(up['change'], up['change_percent'], unit)}")
+        if down['change'] < 0:
+            parts.append(f"largest fall: {called(down)}, {moved(down['change'], down['change_percent'], unit)}")
+        text = '; '.join(parts) or 'no change in any group'
+        return f'{lead} {text[0].upper()}{text[1:]}.'
+    value = {'share': 'share_percent', 'running': 'running_total', 'growth': 'change_percent'}.get(plan.show, main)
+    shown = 'percent' if value in ('share_percent', 'change_percent') else unit
+    noun = {'share': f'Share of {metric.name.lower()}', 'running': f'Running total of {metric.name.lower()}', 'growth': f'Change in {metric.name.lower()} from one {plan.grain} to the next'}.get(plan.show, metric.name)
+    lead = f'{noun} by {by}{where}{narrowed}.'
+    if plan.rank:
+        value, shown = {'change': ('change', unit), 'percent': ('change_percent', 'percent')}.get(plan.rank.by, (value, shown))
+        return f'{lead} {"Highest" if plan.rank.descending else "Lowest"}: {called(first)} with {number(first[value], shown)}.'
+    if plan.show == 'running':
+        return f'{lead} It reaches {number(rows[-1][value], shown)} by {called(rows[-1])}.'
+    real = [r for r in rows if isinstance(r[value], (int, float))]
+    if not real:
+        return f'{lead} {len(rows)} rows.'
+    # A month that has only begun is not "the lowest month".
+    current = {'day': today.isoformat(), 'month': today.isoformat()[:7], 'year': str(today.year), 'quarter': f'{today.year}-Q{(today.month + 2) // 3}', 'week': (today - timedelta(days=today.weekday())).isoformat()}.get(plan.grain)
+    open_ = [r for r in real if current and r[plan.grain] == current]
+    note = f' {current} is not over and is left out of this comparison.' if open_ and len(real) > len(open_) else ''
+    real = [r for r in real if r not in open_] or real
+    top, low = max(real, key=lambda r: r[value]), min(real, key=lambda r: r[value])
+    if len(rows) == 1:
+        return f'{lead} {called(top)}: {number(top[value], shown)}.'
+    return f'{lead} Highest: {called(top)} with {number(top[value], shown)}. Lowest: {called(low)} with {number(low[value], shown)}.{note}'
+
+
+def tell_rows(columns, rows, headings):
+    """The same for an answer that did not come from an analysis plan."""
+    title = lambda c: headings.get(c, c.replace('_', ' ').capitalize())
+    if not rows:
+        return 'No rows match.'
+    if len(rows) == 1 and len(columns) <= 4:
+        return '; '.join(f'{title(c)}: {number(rows[0][c]) if rows[0][c] is not None else "nothing recorded"}' for c in columns) + '.'
+    values = [c for c in columns if any(isinstance(r[c], (int, float)) for r in rows) and all(r[c] is None or isinstance(r[c], (int, float)) for r in rows)]
+    if len(columns) == 2 and values == columns[1:]:
+        real = [r for r in rows if r[columns[1]] is not None]
+        top, low = max(real, key=lambda r: r[columns[1]]), min(real, key=lambda r: r[columns[1]])
+        return f'{len(rows)} rows. Highest {title(columns[1]).lower()}: {name(top[columns[0]])} with {number(top[columns[1]])}. Lowest: {name(low[columns[0]])} with {number(low[columns[1]])}.'
+    if len(columns) <= 4:
+        return f"{len(rows)} rows. First: {', '.join(number(rows[0][c]) if rows[0][c] is not None else name(None) for c in columns)}."
+    return f'{len(rows)} rows.' if len(rows) > 1 else '1 row.'

@@ -81,10 +81,14 @@ def test_questions_are_grounded(shop,question,expected):
 @pytest.mark.parametrize('question',[
     'Count sales orders from platinum customers',
     'Count sales orders by order status for vip customers',
-    'Count customers with shipped sales orders by country',  # reverse edge changes the grain
 ])
 def test_unsupported_or_unknown_conditions_still_ask(shop,question):
     assert shop(question).get('status')=='clarification_required'
+
+
+def test_customers_with_matching_orders_are_counted_once(shop):
+    # Customer 1 has two shipped orders and customer 3 has none.
+    assert sorted(values(shop('Count customers with shipped sales orders by country')))==[['IN',1],['US',1]]
 
 
 def test_value_in_two_related_places_is_not_guessed(shop):

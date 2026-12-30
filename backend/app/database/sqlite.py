@@ -79,7 +79,8 @@ class SQLiteAdapter(DatabaseAdapter):
         sensitive_terms = ("email", "name", "address", "phone", "token", "password", "secret", "key")
         categorical_terms = ("type", "status", "category", "channel", "country", "device", "variant", "plan", "tier", "action", "state", "stage", "role")
         # Often categories, sometimes free text: kept only when the column has few values.
-        bounded_terms = ("region", "zone", "segment", "genre", "label", "department", "source", "priority", "method", "currency", "level", "kind")
+        bounded_terms = ("region", "zone", "segment", "genre", "label", "department", "source", "priority", "method", "currency", "level", "kind",
+                         "reason", "outcome", "industry", "sector", "language", "size", "color", "colour", "brand")
         bounded_limit = 50
         with closing(self._connect()) as connection:
             for table in self.discover_schema():

@@ -5,6 +5,7 @@ import re
 from app.schemas.query import QueryDateConstraint,QueryTimestampComparison
 from app.query_engine.naming import is_date_name
 from app.query_engine.planner import MONTHS
+from app.query_engine import clock
 from app.query_engine.semantic import RELATIVE,_time_window
 
 
@@ -38,7 +39,7 @@ def split_window(fragment):
 
 def calendar_window(text,field,today=None,year=None):
     from app.query_engine.compositional import CoverageError
-    current=today or datetime.now(timezone.utc).date()
+    current=today or clock.today()
     value=text.strip()
     relative=re.fullmatch(r'(?:(?:in|during)\s+)?(?:the\s+)?(last|this)\s+(?:(\d+)\s+(?:utc\s+)?(?:calendar\s+)?(days)|week|month)',value)
     if relative:

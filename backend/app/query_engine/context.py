@@ -1,7 +1,8 @@
-"""A workspace's own words for its tables, columns and values.
+"""A workspace's own words and definitions for its tables, columns and values.
 
 Terms are vocabulary only. They rename a phrase to an identifier or stored value that
-already exists; they cannot define a metric, a join or a condition. Definitions live
+already exists; they cannot define a metric, a join or a condition. Metrics, dimensions and
+segments are defined here too, and nowhere else (see contracts.py). All of it lives
 beside the databases (never inside them), belong to one database and one schema, and
 stop applying when that schema changes until someone reviews them.
 """
@@ -17,6 +18,7 @@ import threading
 
 from app.database.mapping import MappedAdapter,MappingError,check_mappings,describe_roles
 from app.database.registry import DatabaseRegistry
+from app.query_engine.contracts import DefinitionError,Definitions,check_definitions
 from app.query_engine.naming import ABBREVIATIONS,FUNCTION_WORDS,is_date_name,is_identifier,phrase,singular,tokens,words
 from app.query_engine.planner import MONTHS
 from app.schemas.context import ContextUpdate,ContextNote,ContextTerm,DatasetContext,DateChoice,Interpretation,ReviewItem
@@ -82,7 +84,7 @@ class ContextStore:
         reason='something they describe is no longer there.'
         if all(len(getattr(saved,k))==len(getattr(stored,k)) for k in ('notes','dates','mappings')):
             try:
-                self.save(adapter,catalog,ContextUpdate(database=saved.database,fingerprint=saved.fingerprint,version=saved.version,**{k:getattr(saved,k) for k in ('terms','notes','dates','mappings')}))
+                self.save(adapter,catalog,ContextUpdate(database=saved.database,fingerprint=saved.fingerprint,version=saved.version,**{k:getattr(saved,k) for k in ('terms','notes','dates','mappings','metrics','dimensions','segments')}))
                 return 'The tables changed, and your words, descriptions and dashboard settings still fit them.'
             except ContextError as exc:
                 reason=str(exc)
@@ -120,6 +122,11 @@ class ContextStore:
         check_notes(update.notes,catalog)
         check_dates(update.dates,catalog,adapter)
         try:
+            check_definitions(update.metrics,update.dimensions,update.segments,catalog,lambda *place:has_value(adapter,*place),
+                {_key(t.phrase):_meaning(t) for t in update.terms})
+        except DefinitionError as exc:
+            raise ContextError(str(exc)) from exc
+        try:
             # An unchanged choice was checked when it was made; new data must not block other edits.
             before=self._reviewed(adapter,catalog)
             same=lambda items:[m.model_dump(exclude={'formats'}) for m in items]
@@ -133,7 +140,8 @@ class ContextStore:
                 previous=update.version  # Saving a reviewed list replaces an unreadable file.
             if previous!=update.version:
                 raise ContextConflict('Someone else changed this vocabulary. Reload before saving.')
-            saved=DatasetContext(database=name,fingerprint=update.fingerprint,version=previous+1,terms=update.terms,notes=update.notes,dates=update.dates,mappings=mappings)
+            saved=DatasetContext(database=name,fingerprint=update.fingerprint,version=previous+1,terms=update.terms,notes=update.notes,dates=update.dates,mappings=mappings,
+                metrics=update.metrics,dimensions=update.dimensions,segments=update.segments)
             self.folder.mkdir(parents=True,exist_ok=True)
             fd,temporary=tempfile.mkstemp(prefix='.saving-',dir=self.folder)
             try:
@@ -169,6 +177,16 @@ class ContextStore:
         """The saved context plus what the database says about itself and what is still unclear."""
         saved=self.load(adapter.path,catalog)
         return with_documentation(saved,adapter,catalog)
+
+
+def has_value(adapter,table,column,value):
+    quoted=['"'+n.replace('"','""')+'"' for n in (column,table)]
+    with closing(adapter._connect()) as connection:
+        return connection.execute(f'SELECT 1 FROM {quoted[1]} WHERE {quoted[0]} = ? LIMIT 1',(value,)).fetchone() is not None
+
+
+def definitions_in_force(context):
+    return Definitions() if context.stale else Definitions(context.metrics,context.dimensions,context.segments)
 
 
 def with_documentation(context,adapter,catalog):
@@ -393,14 +411,14 @@ def vocabulary(catalog):
     return known
 
 
-def interpret(question,catalog,context=None):
+def interpret(question,catalog,context=None,fixed=()):
     """Rewrite known phrases to schema names; report every reading that was applied."""
     terms={}
     if context and not context.stale:
         for term in context.terms:
             terms[_key(term.phrase)]=(_replacement(term,catalog),_meaning(term),'workspace',term)
-    # Quoted text is a literal value and is never reinterpreted.
-    quoted=[m.span() for m in re.finditer(r'"[^"]*"|(?<!\w)\'[^\']*\'(?!\w)',question)]
+    # Quoted text is a literal value and is never reinterpreted, and neither is a defined name.
+    quoted=[*fixed,*[m.span() for m in re.finditer(r'"[^"]*"|(?<!\w)\'[^\']*\'(?!\w)',question)]]
     found=[(singular(m[0].casefold()),m.start(),m.end()) for m in re.finditer(r'[A-Za-z0-9_]+',question)
            if not any(a<=m.start()<b for a,b in quoted)]
     known=vocabulary(catalog)

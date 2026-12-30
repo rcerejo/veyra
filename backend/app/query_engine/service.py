@@ -12,16 +12,22 @@ from app.database.schema import SchemaCatalog
 from app.database.sqlite import SQLiteAdapter
 from app.database.registry import DatabaseRegistry
 from app.database.mapping import MappedAdapter, quoted
-from app.query_engine.context import ContextError, ContextStore, active_notes, date_readings, documented_matches, interpret, suggestions, unknown_words
+from app.query_engine import clock
+from app.query_engine.analysis import Compiler, PlanError, compile_analysis, shift, slug
+from app.query_engine.context import ContextError, ContextStore, active_notes, definitions_in_force, fingerprint, date_readings, documented_matches, interpret, suggestions, unknown_words
 from app.query_engine.naming import is_date_name, is_identifier, phrase
 from app.query_engine.planner import MONTHS, deterministic_sql, plan_question
 from app.query_engine.ranking import tie_note
+from app.query_engine.contracts import DefinitionError, Definitions
+from app.query_engine.reading import Reader, Unread, from_composition
 from app.query_engine.semantic import _date_column
+from app.query_engine.telling import labels as analysis_labels, scope as analysis_scope, tell, tell_rows
 from app.query_engine import everyday
-from app.query_engine.compositional import validate_coverage, CoverageError
+from app.query_engine.compositional import validate_coverage, CoverageError, ref
 from app.query_engine.temporal import temporal_fields,validate_timestamp_column
 from app.query_engine.validator import UnsafeQueryError, validate_sql
-from app.schemas.query import ClarificationResponse, Interpretation, QueryMetadata, QueryRequest, QueryResponse
+from app.schemas.analysis import Conversation, Definition
+from app.schemas.query import ClarificationResponse, Interpretation, QueryMetadata, QueryPlan, QueryRequest, QueryResponse
 
 
 class QueryService:
@@ -75,6 +81,13 @@ class QueryService:
         catalog.descriptions = {(n.table, n.column): n.text for n in active_notes(context)}
         if not context.stale:
             catalog.date_defaults = {d.table: d.column for d in context.dates}
+            for place in {p for d in context.dimensions for p in d.columns}:
+                # Someone chose this column to split by, so its values can be named in questions.
+                table, column = place.split('.', 1)
+                if column not in catalog.samples.get(table, {}):
+                    rows = self.adapter.execute_readonly(f'SELECT DISTINCT {quoted(column)} AS v FROM {quoted(table)} WHERE {quoted(column)} IS NOT NULL LIMIT 201', 201, 8)[1]
+                    if len(rows) <= 200:
+                        catalog.samples.setdefault(table, {})[column] = [row['v'] for row in rows]
         return catalog, context
 
     def starters(self) -> list[str]:
@@ -83,12 +96,104 @@ class QueryService:
         return everyday.starters(catalog)
 
     async def _ask(self, request: QueryRequest) -> QueryResponse | ClarificationResponse:
-        if re.match(r'^\s*(delete|drop|update|insert|alter|truncate)\b',request.question,re.IGNORECASE):
-            return ClarificationResponse(question=request.question,message='VEYRA supports read-only analysis. Data modification requests cannot be executed.',suggestions=[])
+        """Answer from the workspace's definitions and the conversation, or else from the plain schema."""
+        if re.match(r'^\W*(?:please\s+|can you\s+)?(delete|update|insert|alter|truncate|attach|detach|pragma|vacuum|create table|drop (?:table|database|index|view)|drop)\b(?!\s+(?:the |that )?[\w ]*\b(?:filter|condition|restriction|limit)s?\b)',request.question,re.IGNORECASE):
+            return ClarificationResponse(question=request.question,message='VEYRA supports read-only analysis. Data modification requests cannot be executed.',suggestions=[],kind='unsupported',conversation=request.conversation)
         started = time.perf_counter()
         catalog, context = await run_in_threadpool(self._catalog)
+        known = definitions_in_force(context)
+        seal = {'database': context.database, 'fingerprint': context.fingerprint}
+        # A plan made for another database, or for tables that have changed since, is not continued.
+        previous = request.conversation if request.conversation and all(getattr(request.conversation, k) == v for k, v in seal.items()) else None
+        defined = await run_in_threadpool(Reader(request.question, catalog, known, clock.today()).find_metrics_only)
         # Everything below plans the question in the database's own words.
-        asked, interpretations = interpret(request.question, catalog, context)
+        asked, interpretations = interpret(request.question, catalog, context, defined)
+        reader = Reader(asked, catalog, known, clock.today(), previous.analysis if previous else None, lambda place, bare: self._years_of(place, bare))
+        plan = trouble = None
+        try:
+            plan = await run_in_threadpool(reader.read)
+        except Unread as exc:
+            trouble = exc
+        except DefinitionError as exc:
+            trouble = Unread(str(exc))
+        if not (reader.defined or reader.follows):
+            answer = await self._schema_answer(request, catalog, context, asked, interpretations, started) if not (plan and plan.grain == 'weekday') else None
+            if isinstance(answer, QueryResponse):
+                same = from_composition(answer.plan.composition if not answer.composite else None, catalog, known)
+                follow = same or plan
+                keep = Conversation(**seal, analysis=follow) if follow else None
+                return answer.model_copy(update={'conversation': keep, 'answer': tell_rows(answer.columns, answer.rows, answer.labels),
+                    'scope': analysis_scope(same, Definitions(known.metrics.values(), known.dimensions, known.segments, same.local)) if same else []})
+            if answer is not None and plan is None:
+                return answer.model_copy(update={'conversation': request.conversation})
+        if plan is not None:
+            try:
+                response = await run_in_threadpool(self._analysis, request, plan, reader, catalog, known, interpretations, started)
+                self.reword = False
+                return response.model_copy(update={'conversation': Conversation(**seal, analysis=plan)})
+            except (PlanError, CoverageError) as exc:
+                if not (reader.defined or reader.follows) and answer is not None:
+                    return answer.model_copy(update={'conversation': request.conversation})
+                trouble = Unread(str(exc), 'unsupported' if isinstance(exc, PlanError) else 'unclear')
+        elif reader.follows is False and request.conversation and previous is None and trouble is None:
+            trouble = Unread('The database changed since the last answer. Ask the whole question again.')
+        readings = [*interpretations, *[Interpretation(phrase=p, meaning=m, source='built_in') for p, m in reader.readings]]
+        return ClarificationResponse(question=request.question, message=str(trouble), suggestions=trouble.options, interpretations=readings,
+            unknown_words=trouble.unknown, kind=trouble.kind, conversation=request.conversation)
+
+    def _analysis(self, request, plan, reader, catalog, known, interpretations, started):
+        """Run one checked plan and describe what came back."""
+        today = clock.today()
+        sql, used, dated = compile_analysis(plan, catalog, known, today)
+        for place in dated:
+            validate_timestamp_column(self.adapter, ref(*place.split('.', 1)))
+        validated = validate_sql(sql, catalog)
+        shown, applied, skipped = self._scope(validated, catalog, request.apply_filters)
+        columns, rows, truncated = self.adapter.execute_readonly(shown, self.settings.max_result_rows, self.settings.query_timeout_seconds)
+        every = Definitions(known.metrics.values(), known.dimensions, known.segments, plan.local)
+        notes = [f"Returned {len(rows)} row{'s' if len(rows) != 1 else ''} from a validated, read-only query."]
+        own = {r.column for m in used for r in every[m].only}
+        if any(s.split('.')[-1] not in own for s in skipped):
+            notes.append(f"Your saved filter on {' and '.join(skipped)} was not applied, because the question is about it.")
+        for window in filter(None, (plan.window, plan.compare)):
+            if window.start and window.end and window.start <= today.isoformat() and window.end > shift(today.isoformat(), 'day', 1):
+                notes.append(f"{window.label[:1].upper()}{window.label[1:]} is not over: it holds the days up to {today.isoformat()} only.")
+        if not rows or len(rows) == 1 and all(v in (None, 0) for v in rows[0].values()):
+            notes.append(self._span(validated, catalog))
+        if plan.rank and plan.rank.limit and not plan.rank.within and plan.show != 'top_share' and len(rows) == plan.rank.limit:
+            wider = plan.model_copy(update={'rank': plan.rank.model_copy(update={'limit': plan.rank.limit + 1})})
+            more = self.adapter.execute_readonly(self._scope(validate_sql(compile_analysis(wider, catalog, known, today)[0], catalog), catalog, request.apply_filters)[0], plan.rank.limit + 1, self.settings.query_timeout_seconds)[1]
+            by = {'change': 'change', 'percent': 'change_percent'}.get(plan.rank.by, 'share_percent' if plan.show == 'share' else slug(plan.metrics[0]))
+            if len(more) > len(rows) and more[-1][by] == rows[-1][by]:
+                notes.append('There is a tie at the cut-off, so others have the same figure as the last row shown.')
+        if missing := Compiler(plan, catalog, known, today).without_any():
+            count = self.adapter.execute_readonly(self._scope(validate_sql(missing, catalog), catalog, request.apply_filters)[0], 1, self.settings.query_timeout_seconds)[1][0]['missing']
+            if count and count > 0:
+                notes.append(f"{count} more in {phrase(plan.splits[0].columns[0].split('.')[0])} had nothing at all, so {'it is' if count == 1 else 'they are'} not ranked.")
+        listed = []
+        for m in [*plan.metrics, *used, *[x for m in plan.metrics for x in (every[m].of, every[m].by, every[m].minus) if x]]:
+            if every[m].description and m not in [d.id for d in listed]:
+                listed.append(Definition(id=m, name=every[m].name, description=every[m].description))
+        tables = sorted({t.name for t in catalog.tables.values() if f'"{t.name}"' in validated})
+        return QueryResponse(
+            question=request.question, sql=shown, columns=columns, rows=rows,
+            plan=QueryPlan(intent='trend' if plan.grain else 'aggregation', metric=every[plan.metrics[0]].name, dimensions=[s.name for s in plan.splits], time_range=plan.window.label if plan.window else None, relevant_tables=tables, analysis=plan),
+            metadata=QueryMetadata(source='semantic', duration_ms=round((time.perf_counter() - started) * 1000, 2), row_count=len(rows), truncated=truncated),
+            explanation=' '.join(filter(None, notes)), interpretations=[*interpretations, *[Interpretation(phrase=p, meaning=m, source='built_in') for p, m in reader.readings]],
+            labels={k: v for k, v in analysis_labels(plan, every).items() if k in columns}, filters_applied=applied,
+            answer=tell(plan, every, rows, today), definitions=listed, scope=analysis_scope(plan, every), continued=reader.follows)
+
+    def _years_of(self, place, bare):
+        """The years whose data holds a month, quarter or day that was named without one."""
+        table, column = place.split('.', 1)
+        kind, number = bare[:2]
+        low, high = {'month': (number, number), 'day': (number, number), 'quarter': (number * 3 - 2, number * 3), 'half': (number * 6 - 5, number * 6)}[kind]
+        name = quoted(column)
+        rows = self.adapter.execute_readonly(f"SELECT DISTINCT STRFTIME('%Y', {name}) AS y FROM {quoted(table)} WHERE CAST(STRFTIME('%m', {name}) AS INTEGER) BETWEEN {int(low)} AND {int(high)} AND DATE({name}) <= '{shift(clock.today().isoformat(), 'day', 1)}'", 200, 8)[1]
+        return [int(r['y']) for r in rows if r['y']]
+
+    async def _schema_answer(self, request, catalog, context, asked, interpretations, started):
+        """Questions about the tables themselves, in the database's own words."""
         def clarify(message, suggest=False, first=(), page=None):
             plans = lambda option: everyday.plan_question(option, catalog).result.sql is not None
             rewrites, hints = documented_matches(asked, catalog, context)
@@ -225,7 +330,7 @@ class QueryService:
                                    model=self.settings.ollama_model if source == "ollama" else None,
                                    correction_attempts=correction_attempts),
             explanation=explanation, interpretations=interpretations, filters_applied=applied,
-            labels={**headings(plan.composition), **labels},
+            labels={**headings(plan.composition), **labels}, composite=bool(parts and len(parts) > 1 or labels),
         )
 
     def _scope(self, sql, catalog, wanted):

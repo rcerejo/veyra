@@ -6,6 +6,7 @@ from calendar import monthrange
 from datetime import date, timedelta
 from typing import Literal
 
+from app.query_engine import clock
 from app.database.schema import SchemaCatalog
 from app.query_engine.planner import _month_window
 from app.schemas.query import QueryPlan
@@ -80,7 +81,7 @@ def _time_window(text: str, today: date | None = None) -> tuple[str, str, str] |
     explicit = _month_window(text)
     if explicit:
         return explicit
-    current = today or date.today()
+    current = today or clock.today()
     if "last month" in text:
         this_month = current.replace(day=1)
         start = (this_month - timedelta(days=1)).replace(day=1)
@@ -113,11 +114,12 @@ def _time_window(text: str, today: date | None = None) -> tuple[str, str, str] |
     if match:
         count = int(match.group(1))
         start = current - timedelta(days=7 * count) if match.group(2) == "weeks" else months_from(current, -count)
-        return start.isoformat(), (current + timedelta(days=1)).isoformat(), match.group(0).replace(" ", "_")
+        return start.isoformat(), current.isoformat(), match.group(0).replace(" ", "_")
     match = re.search(r"\blast\s+(\d{1,3})\s+days?\b", text)
     if match:
+        # Whole days that have ended, so that seven days are seven and not seven and a part.
         days = min(int(match.group(1)), 366)
-        return (current - timedelta(days=days)).isoformat(), (current + timedelta(days=1)).isoformat(), f"last_{days}_days"
+        return (current - timedelta(days=days)).isoformat(), current.isoformat(), f"last_{days}_days"
     return None
 
 

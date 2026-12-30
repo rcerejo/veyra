@@ -9,6 +9,7 @@ from sqlglot import exp
 from app.database.schema import SchemaCatalog
 from app.query_engine.naming import is_date_name, is_identifier, named_values, phrase as spoken, singular, tokens, words
 from app.query_engine.planner import MONTHS
+from app.query_engine import clock
 from app.query_engine.semantic import RELATIVE, SemanticResult, _time_window, _quote, _qualified
 from app.schemas.query import (ColumnRef, CompositionalQuery, QueryDateConstraint, QueryFilter,
     QueryGrouping, QueryJoin, QueryMeasure, QueryPlan, QueryRanking)
@@ -433,7 +434,7 @@ def parse_dates(text,catalog,base,question='',filters=()):
         raise CoverageError('This query needs multiple related date roles; specify or configure their relationship before analysis.')
     field=date_field(catalog,base,question or text,filters)
     years=re.findall(r'\b(20\d{2})\b',text)
-    year=int(years[-1]) if years else date.today().year
+    year=int(years[-1]) if years else clock.today().year
     pattern=r'\b('+'|'.join(MONTHS)+r')\s+(\d{1,2})(?!\d)\b'
     named=list(re.finditer(pattern,text))
     if named:
