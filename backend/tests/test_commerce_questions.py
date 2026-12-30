@@ -36,6 +36,10 @@ ONCE_WRONG = [
     ('Share of orders that were cancelled in 2026', "SELECT 100.0*SUM(status='cancelled')/COUNT(*) FROM orders WHERE order_date LIKE '2026%'"),
     ('How many orders were placed by customers who signed up in 2025?', f"SELECT COUNT(*) FROM {ORDERS} WHERE signup_date LIKE '2025%'"),
     ('How many orders were placed by customers in the West?', f"SELECT COUNT(*) FROM {ORDERS} WHERE region='West'"),
+    ('Revenue per order in June 2026', f"SELECT AVG(order_total) FROM orders WHERE {DONE} AND order_date LIKE '2026-06%'"),
+    ('Average revenue per order in June 2026', f"SELECT AVG(order_total) FROM orders WHERE {DONE} AND order_date LIKE '2026-06%'"),
+    ('Revenue per order by region in 2026', f"SELECT region,AVG(order_total) FROM {ORDERS} WHERE {DONE} AND order_date LIKE '2026%' GROUP BY 1"),
+    ('Refund amount per refund', "SELECT AVG(refund_amount) FROM refunds"),
 ]
 ANSWERS = [
     ('What is the highest order total?', "SELECT MAX(order_total) FROM orders"),
@@ -161,7 +165,7 @@ ANSWERS = [
     ('Least popular product by units in 2026', f"SELECT product_name,SUM(quantity) FROM {LINES} WHERE o.{DONE} AND order_date LIKE '2026%' GROUP BY product_id ORDER BY 2 LIMIT 1"),
 ]
 # Asking is right here: the words fit two different figures.
-ASKED = ['Average number of items per order', 'Total refunds for enterprise customers in 2026', 'How many items were sold in total in June 2026?', 'Total amount of orders in 2026']
+ASKED = ['Average number of items per order', 'units per order in 2026', 'Total refunds for enterprise customers in 2026', 'How many items were sold in total in June 2026?', 'Total amount of orders in 2026']
 
 
 @pytest.fixture(scope='module')
@@ -184,8 +188,8 @@ def shop(client, database, built, monkeypatch):
     saved = client.post('/api/context', json={k: current[k] for k in ('database', 'fingerprint', 'version')} | {'terms': []} | {k: contracts[k] for k in ('metrics', 'dimensions', 'segments')})
     assert saved.status_code == 200, saved.text
 
-    def ask(question):
-        return client.post('/api/query', json={'question': question}).json()
+    def ask(question, conversation=None):
+        return client.post('/api/query', json={'question': question, 'conversation': conversation}).json()
 
     def truth(sql):
         with closing(sqlite3.connect(path)) as db:
@@ -246,3 +250,15 @@ def test_a_period_that_has_only_begun_is_not_compared_in_silence(shop, question,
 @pytest.mark.parametrize('question', ['Compare revenue in May 2026 with April 2026', 'Revenue last month vs the month before'])
 def test_two_finished_periods_need_no_warning(shop, question):
     assert 'is not over' not in shop(question)['answer']
+
+
+def test_a_list_of_orders_is_still_there_when_asked_for(shop):
+    for question in ('Revenue by order in June 2026', 'Revenue for each order in June 2026'):
+        assert right(shop(question), shop.truth(f"SELECT order_id,order_total FROM orders WHERE {DONE} AND order_date LIKE '2026-06%'"))
+
+
+def test_a_follow_up_can_ask_for_it_per_order(shop):
+    first = shop('Revenue in June 2026')
+    then = shop('make that per order', first['conversation'])
+    assert right(then, shop.truth(f"SELECT AVG(order_total) FROM orders WHERE {DONE} AND order_date LIKE '2026-06%'"))
+    assert then['reading']['doubts'] == []

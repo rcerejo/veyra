@@ -73,6 +73,8 @@ ANSWERS = [
     ('orders between 50 and 100', 'SELECT * FROM orders WHERE amount BETWEEN 50 AND 100'),
     ('number of orders above $100', 'SELECT COUNT(*) FROM orders WHERE amount>100'),
     ('average amount per order', 'SELECT AVG(amount) FROM orders'),
+    ('amount per order', 'SELECT AVG(amount) FROM orders'),
+    ('amount per order in 2024', "SELECT AVG(amount) FROM orders WHERE ordered_at LIKE '2024%'"),
     ('average order value', 'SELECT AVG(amount) FROM orders'),
     ('average order value by country', f'SELECT c.country, AVG(amount) {JOIN} GROUP BY 1'),
     ('median order value', 'SELECT AVG(amount) FROM (SELECT amount FROM orders ORDER BY amount LIMIT 2 OFFSET 199)'),

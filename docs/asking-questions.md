@@ -9,7 +9,7 @@ Type a question in your own words. Veyra answers when it can account for every w
 | Counts and totals | How many customers from US or Canada · total revenue by country |
 | Ranges | orders between 50 and 100 · orders over $100 |
 | Leaving out | revenue excluding refunded orders · customers not from US |
-| Averages | average order value · average orders per customer · median order value |
+| Averages | average order value · revenue per order ("by order" lists them) · average orders per customer · median order value |
 | Shares | what percentage of customers purchased |
 | Rankings | top 5 customers by revenue in March |
 | Dates | revenue last quarter · orders between March 1 and March 15 2025 · new customers per month |

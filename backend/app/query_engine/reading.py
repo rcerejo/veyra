@@ -805,6 +805,8 @@ class Reader:
         if len(self.metrics) != 1 or self.show == 'mean' or self.grain:
             return
         metric = self.component(self.metrics[0])
+        if self.per_record(metric):
+            return
         m = re.search(r'\b(average|avg|mean|median|largest|highest|biggest|smallest|lowest)\s+$', self.whole_text[:self.spans[0][1]]) if self.spans else None
         if not m or metric.kind != 'sum' or self.splits and m[1] in ('largest', 'highest', 'biggest', 'smallest', 'lowest'):
             return
@@ -814,10 +816,13 @@ class Reader:
         kind = {'average': 'average', 'avg': 'average', 'mean': 'average', 'median': 'median'}.get(m[1]) or ('min' if m[1] in ('smallest', 'lowest') else 'max')
         self.take(m.start(), m.end())
         self.rank = None
+        self.metrics = [self.over_rows(metric, kind)]
+
+    def over_rows(self, metric, kind):
         title = {'average': 'Average', 'median': 'Median', 'max': 'Highest', 'min': 'Lowest'}[kind]
         made = metric.model_copy(update={'id': f'{kind}:{metric.id}', 'kind': kind, 'name': f'{title} {metric.name.lower()}', 'also_called': [], 'detail': None, 'description': f'{title} {phrase(metric.column)} of one row of {phrase(metric.table)}. ' + metric.description})
         self.local[made.id] = made
-        self.metrics = [made.id]
+        return made.id
 
     def worth_of(self):
         """ "Total value of cancelled orders" adds up an amount. A count would be a wrong answer to it."""
@@ -1497,6 +1502,40 @@ class Reader:
     def mentions_change(self):
         return bool(re.search(rf'\b(?:changed?|{UP}|{DOWN})\b|\bup or down\b|\b(?:go|went|gone) (?:up|down)\b|{HIGHER}', self.whole_text))
 
+    def per_record(self, metric):
+        """The "per order" of "revenue per order", where orders have only a number. A list of them is "by order"."""
+        if metric.kind != 'sum' or self.rank and len(self.splits) == 1:
+            return None
+        for split in self.splits:
+            table = self.owner_of(split[0])
+            if table and not split[3] and any(start == split[1] and re.search(r'\bper\s+$', before) for start, _, before in self.taken):
+                column = split[0].columns[0].split('.')[1]
+                if any(c.primary_key and c.name == column for c in self.catalog.tables[table].columns):
+                    return split
+        return None
+
+    def per_own_record(self, metrics):
+        """ "Revenue per order" is one average, when the revenue is on the orders themselves."""
+        metric = self.component(metrics[0]) if len(metrics) == 1 else None
+        split = metric and self.per_record(metric)
+        if not split:
+            return metrics
+        name = split[0].name.lower()
+        if self.owner_of(split[0]) != metric.table:
+            raise Unread(f'"Per {name}" here means a division. Define it as a metric, saying which {phrase(self.owner_of(split[0]))} count, or ask for a total by {name}.')
+        self.defined = True  # The planner for plain tables would list every one.
+        self.splits.remove(split)
+        self.taken = [t for t in self.taken if t[0] != split[1]]
+        word = self.grab(r'\b(?:average|avg|mean|median)\b')
+        whole = lambda m: m.kind == 'count' and m.table == metric.table and m.only == metric.only
+        defined = [m for m in self.known.metrics.values() if m.kind == 'ratio' and m.of == metric.id and whole(self.known[m.by]) and not m.by_all_dates]
+        if len(defined) == 1 and not (word and word[0] == 'median'):
+            chosen = defined[0].id
+        else:
+            chosen = self.over_rows(metric, 'median' if word and word[0] == 'median' else 'average')
+        self.readings.append((f'per {name}', f'{self.component(chosen).name.lower()}; ask "by {name}" for a list'))
+        return [chosen]
+
     def per_person(self):
         """ "revenue per user by country" is a division, and what it divides by has to be defined."""
         words = [t for t in self.taken if re.search(r'\b(?:per|for each)\s+$', t[2])]
@@ -1523,6 +1562,7 @@ class Reader:
 
     def fresh(self):
         self.counted_groups()
+        self.metrics = self.per_own_record(self.metrics)
         self.per_person()
         self.signups()
         self.attached_dates()
@@ -1597,6 +1637,7 @@ class Reader:
                 self.local[name] = next(m for m in old.local if m.id == name)
         for m in old.local:
             self.known.local.setdefault(m.id, m)
+        metrics = self.per_own_record(metrics)
         self.signups()
         self.place_limits(metrics)
         if self.moved:
