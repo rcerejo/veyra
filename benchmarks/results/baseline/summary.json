@@ -231,7 +231,7 @@
     },
     "latency_ms": {
       "p50": 35.6,
-      "p95": 42.4
+      "p95": 43.4
     },
     "cost_per_query": 0.0,
     "tokens_per_query": 0
@@ -454,8 +454,8 @@
         "Failure to clarify": 1
       },
       "latency_ms": {
-        "p50": 35.2,
-        "p95": 42.2
+        "p50": 35.1,
+        "p95": 42.4
       },
       "cost_per_query": 0.0,
       "tokens_per_query": 0
@@ -677,7 +677,7 @@
       },
       "latency_ms": {
         "p50": 35.9,
-        "p95": 42.5
+        "p95": 42.0
       },
       "cost_per_query": 0.0,
       "tokens_per_query": 0
@@ -897,8 +897,8 @@
         "Wrong metric definition": 1
       },
       "latency_ms": {
-        "p50": 35.8,
-        "p95": 42.5
+        "p50": 36.4,
+        "p95": 46.1
       },
       "cost_per_query": 0.0,
       "tokens_per_query": 0

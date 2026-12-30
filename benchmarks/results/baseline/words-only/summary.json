@@ -9,8 +9,8 @@
     "as_of": "2026-07-15",
     "model": "none (planning is deterministic)",
     "prompt_version": null,
-    "runs": 3,
-    "identical_across_runs": "900/900",
+    "runs": 1,
+    "identical_across_runs": "300/300",
     "python": "3.12.3"
   },
   "overall": {
@@ -230,8 +230,8 @@
       "Failure to clarify": 1
     },
     "latency_ms": {
-      "p50": 35.5,
-      "p95": 41.3
+      "p50": 35.1,
+      "p95": 41.1
     },
     "cost_per_query": 0.0,
     "tokens_per_query": 0
@@ -455,7 +455,7 @@
       },
       "latency_ms": {
         "p50": 35.3,
-        "p95": 41.2
+        "p95": 41.1
       },
       "cost_per_query": 0.0,
       "tokens_per_query": 0
@@ -676,8 +676,8 @@
         "Wrong aggregation": 1
       },
       "latency_ms": {
-        "p50": 35.7,
-        "p95": 41.1
+        "p50": 34.9,
+        "p95": 39.9
       },
       "cost_per_query": 0.0,
       "tokens_per_query": 0
@@ -897,8 +897,8 @@
         "Wrong metric definition": 1
       },
       "latency_ms": {
-        "p50": 35.9,
-        "p95": 42.2
+        "p50": 34.8,
+        "p95": 40.1
       },
       "cost_per_query": 0.0,
       "tokens_per_query": 0
