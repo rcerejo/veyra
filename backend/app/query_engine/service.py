@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import time
 import sqlite3
 import re
@@ -31,6 +32,8 @@ from app.query_engine.validator import UnsafeQueryError, validate_sql
 from app.schemas.analysis import Conversation, Definition
 from app.schemas.query import ClarificationResponse, Interpretation, QueryMetadata, QueryPlan, QueryRequest, QueryResponse
 
+logger = logging.getLogger('veyra.questions')
+
 
 class QueryService:
     def __init__(self, settings: Settings) -> None:
@@ -40,6 +43,16 @@ class QueryService:
         self.ollama = OllamaClient(settings.ollama_url, settings.ollama_model,settings.sql_examples_path)
 
     async def ask(self, request: QueryRequest) -> QueryResponse | ClarificationResponse:
+        started = time.perf_counter()
+        response = await self._answer(request)
+        answered = isinstance(response, QueryResponse)
+        # Enough to see what goes unanswered and why, without the question or any data.
+        logger.info('outcome=%s route=%s definitions=%s continued=%s duration_ms=%.2f', 'answered' if answered else response.kind,
+            (response.metadata.source if response.plan.analysis or response.metadata.source != 'semantic' else 'schema') if answered else '-',
+            ','.join(d.id for d in response.definitions) or '-' if answered else '-', response.continued if answered else bool(request.conversation), (time.perf_counter() - started) * 1000)
+        return response
+
+    async def _answer(self, request: QueryRequest) -> QueryResponse | ClarificationResponse:
         self.reword = False
         response = await self._ask(request)
         if self.reword and await self.ollama.available():

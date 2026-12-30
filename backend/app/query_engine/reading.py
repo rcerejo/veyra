@@ -6,6 +6,7 @@ follow-up question goes through the same reading and then edits the plan of the 
 """
 from datetime import date
 import re
+from types import SimpleNamespace
 
 from app.query_engine import periods
 from app.query_engine.contracts import DefinitionError, Definitions, date_place, key, numeric, reach, route
@@ -74,7 +75,7 @@ class Reader:
         self.years = years or (lambda place, bare: [])
         self.readings, self.local, self.filters, self.dropped = [], {}, [], []
         self.splits, self.related, self.windows, self.limits = [], [], [], []
-        self.grain = self.rank = self.threshold = self.compare_as = self.compare_unit = self.show = self.average = None
+        self.grain = self.rank = self.threshold = self.compare_as = self.compare_unit = self.show = self.average = self.moved = None
         self.within, self.taken, self.groups_of, self.subject = None, [], None, None
         self.reset = self.follows = self.defined = False
         self.whole_text = self.text
@@ -280,6 +281,11 @@ class Reader:
 
     def comparisons(self):
         text = self.text
+        # "What about the month before?" moves the answer back; "compared with the month before" adds to it.
+        if self.previous and self.previous.window and (m := re.fullmatch(r'\W*(?:(?:ok|okay|so|and|then|now)\W+)*(?:(?:what|how) about\W+|and\W+|show(?: me)?\W+)?(?:the )?(?:one )?(?:(day|week|month|quarter|year|period) (?:before|earlier|prior)(?: (?:that|it))?|period before(?: that)?)\W*', self.whole_text)):
+            self.moved = (m[1] if m[1] != 'period' else None, 1)
+            self.text, self.compares = ' ' * len(text), False
+            return
         if m := self.grab(r'\b(?:year[ -]over[ -]year|year[ -]on[ -]year|yoy)\b|\b(?:the )?same (?:day|week|month|quarter|period|time)(?: of)?(?: the)? (?:last|previous|prior) year\b|\b(?:a|one) year (?:earlier|ago|before)\b|\bthe year before\b|\blast year\'s\b'):
             self.compare_as = 'year'
         elif m := self.grab(r'\b(?:(day|week|month|quarter)[ -](?:over|on)[ -]\1|(d|w|m|q)o\2)\b'):
@@ -1256,6 +1262,13 @@ class Reader:
             raise Unread(str(exc)) from exc
         raise Unread(f'The two periods have different lengths. Compare {now.label or "it"} with a period of the same length.')
 
+    @staticmethod
+    def earlier(window):
+        try:
+            return periods.previous(window)
+        except PeriodError as exc:
+            raise Unread(str(exc)) from exc
+
     def settle_change(self, metrics, window, compare, named):
         """Words such as "growth" need two periods. Decide which, or ask."""
         wants = self.rank and self.rank.by != 'value' or named
@@ -1384,7 +1397,12 @@ class Reader:
             self.known.local.setdefault(m.id, m)
         self.signups()
         self.place_limits(metrics)
-        if len(self.windows) == 1 and self.windows[0].back and not self.compares and re.search(r'\bprevious|\bprior|\bbefore\b', text[self.windows[0].start:self.windows[0].end]) and old.window:
+        if self.moved:
+            unit = self.moved[0]
+            back = SimpleNamespace(back=(unit, 1)) if unit else None
+            window = self.before(old.window, back)[0] if back else self.earlier(old.window)
+            compare, compare_as = None, None
+        elif len(self.windows) == 1 and self.windows[0].back and not self.compares and re.search(r'\bprevious|\bprior|\bbefore\b', text[self.windows[0].start:self.windows[0].end]) and old.window:
             # "And the previous quarter?" counts back from the period just shown.
             window = self.before(old.window, self.windows[0])[0]
             compare, compare_as = None, None

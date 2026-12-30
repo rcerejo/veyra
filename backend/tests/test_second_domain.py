@@ -136,6 +136,9 @@ CONVERSATIONS = [
      ('How many of those were no-shows?', "SELECT COUNT(*) FROM visits WHERE visit_date LIKE '2026-04%' AND outcome='no-show'"),
      ('How does that compare to the month before?', "SELECT SUM(visit_date LIKE '2026-04%'),SUM(visit_date LIKE '2026-03%') FROM visits WHERE outcome='no-show' AND visit_date>='2026-03-01' AND visit_date<'2026-05-01'"),
      ('Average bill in 2025', f"SELECT AVG(bill_amount) FROM bills b WHERE {OK} AND billed_on LIKE '2025%'")],
+    [('Billings by site in April 2026', f"SELECT site_name,SUM(bill_amount) {BILLS} WHERE {OK} AND billed_on LIKE '2026-04%' GROUP BY 1"),
+     ('What about the month before that?', f"SELECT site_name,SUM(bill_amount) {BILLS} WHERE {OK} AND billed_on LIKE '2026-03%' GROUP BY 1"),
+     ('And the year before?', f"SELECT site_name,SUM(bill_amount) {BILLS} WHERE {OK} AND billed_on LIKE '2025-03%' GROUP BY 1")],
 ]
 
 

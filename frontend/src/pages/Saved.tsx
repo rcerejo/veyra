@@ -35,6 +35,6 @@ function Card({ item, onRemove, onOpen }: { item: SavedQuestion; onRemove: () =>
     {error && <p role="alert" className="text-sm text-red-200">{error}</p>}
     {!answer && !error && <p className="text-sm text-slate-400">Working…</p>}
     {answer && 'status' in answer && <p className="text-sm text-amber-200">{answer.message}</p>}
-    {answer && !('status' in answer) && <><Answer result={answer} compact/>{answer.filters_applied.length > 0 && <p className="mt-3 text-xs text-slate-400">Filtered: {answer.filters_applied.join(' · ')}</p>}</>}
+    {answer && !('status' in answer) && <><Answer result={answer} compact/>{answer.definitions.length > 0 && answer.answer && <p className="mt-3 text-xs leading-5 text-slate-300">{answer.answer}</p>}{answer.filters_applied.length > 0 && <p className="mt-3 text-xs text-slate-400">Filtered: {answer.filters_applied.join(' · ')}</p>}</>}
   </section>
 }

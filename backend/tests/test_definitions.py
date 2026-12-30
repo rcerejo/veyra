@@ -1,5 +1,6 @@
 """Saved definitions are checked, a plan sent back by the browser is not trusted, and words match figures."""
 import copy
+import logging
 import re
 import sqlite3
 from contextlib import closing
@@ -194,3 +195,13 @@ def test_a_tie_at_the_cut_off_is_said(clinic):
         db.execute('DELETE FROM visits WHERE visit_id NOT IN (SELECT MIN(visit_id) FROM visits GROUP BY doctor_id)')
         db.commit()
     assert 'tie at the cut-off' in clinic('Top 3 doctors by visits')['explanation']
+
+
+def test_the_log_says_what_happened_but_not_what_was_asked(clinic, caplog, monkeypatch):
+    monkeypatch.setattr(logging.getLogger('veyra'), 'propagate', True)
+    caplog.set_level('INFO', logger='veyra.questions')
+    clinic('Billings for Bupa in 2025')
+    clinic('How are we doing?')
+    lines = [r.getMessage() for r in caplog.records if r.name == 'veyra.questions']
+    assert lines[0].startswith('outcome=answered route=semantic definitions=') and lines[1].startswith('outcome=unclear')
+    assert not re.search('bupa|doing', ' '.join(lines), re.I)

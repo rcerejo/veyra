@@ -66,4 +66,10 @@ describe('local preview onboarding', () => {
     expect(chartFor({ ...base, rows: [{ dimension: 'US', sum_x: 1 }, { dimension: null, sum_x: 2 }] })?.series[0].type).toBe('bar')
     expect(chartFor({ ...base, plan: { composition: { measure: null } } } as unknown as QueryResult)).toBeNull()
   })
+  it('charts a defined measure beside the period it is compared with, and names bars by their groups only', () => {
+    const base = { question: 'q', labels: {}, plan: { analysis: { metrics: ['net'], compare: { label: 'May 2026' }, window: { label: 'June 2026' } } }, columns: ['name', 'id', 'net', 'net_before', 'change'], rows: [{ name: 'A', id: 1, net: 5, net_before: 4, change: 1 }, { name: 'B', id: 2, net: 6, net_before: 9, change: -3 }] } as unknown as QueryResult
+    expect(chartFor(base)).toMatchObject({ xAxis: { data: ['A', 'B'] }, series: [{ name: 'June 2026', data: [5, 6] }, { name: 'May 2026', data: [4, 9] }] })
+    expect(chartFor({ ...base, rows: base.rows.map(row => ({ ...row, name: 'A' })) })?.xAxis.data).toEqual(['A · 1', 'A · 2'])
+    expect(chartFor({ ...base, columns: ['net', 'net_before'] })).toBeNull()
+  })
 })

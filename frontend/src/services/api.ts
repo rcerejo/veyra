@@ -1,4 +1,4 @@
-import type { ActivityMetrics, Clarification, CombinedDatabase, CombineRequest, DatabaseInfo, DatasetContext, Health, ImportResult, MetricDefinition, QueryResult, SavedQuestion, SchemaResponse, SnapshotProvenance, SourceSchema } from '../types/api'
+import type { ActivityMetrics, Clarification, CombinedDatabase, CombineRequest, Conversation, DatabaseInfo, DatasetContext, Health, ImportResult, MetricDefinition, QueryResult, SavedQuestion, SchemaResponse, SnapshotProvenance, SourceSchema } from '../types/api'
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response
@@ -16,8 +16,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => request<Health>('/api/health'),
   context: () => request<DatasetContext>('/api/context'),
-  saveContext: ({ database, fingerprint, version, terms, notes, dates, mappings }: DatasetContext) => request<DatasetContext>('/api/context', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ database, fingerprint, version, terms, notes, dates, mappings }),
+  saveContext: ({ database, fingerprint, version, terms, notes, dates, mappings, metrics, dimensions, segments }: DatasetContext) => request<DatasetContext>('/api/context', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ database, fingerprint, version, terms, notes, dates, mappings, metrics, dimensions, segments }),
   }),
   schema: () => request<SchemaResponse>('/api/schema'),
   activityMetrics: (start?: string, end?: string) => {
@@ -57,8 +57,8 @@ export const api = {
   removeQuestion: (id: string) => request<{ questions: SavedQuestion[] }>('/api/saved/delete', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
   }),
-  ask: (question: string, applyFilters = true) => request<QueryResult | Clarification>('/api/query', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question, apply_filters: applyFilters }),
+  ask: (question: string, applyFilters = true, conversation: Conversation | null = null) => request<QueryResult | Clarification>('/api/query', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question, apply_filters: applyFilters, conversation }),
   }),
 }
 

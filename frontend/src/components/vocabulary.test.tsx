@@ -6,7 +6,7 @@ import { buildTerm, describeTerm, withTerm } from './vocabularyTerms'
 
 const column = (name: string) => ({ name, data_type: 'TEXT', nullable: true, primary_key: false })
 const tables: SchemaTable[] = [{ name: 'odd:name', columns: [column('a.b'), column('tier')], foreign_keys: [], sample_values: { tier: ['gold'] } }]
-const context: DatasetContext = { database: 'x.db', fingerprint: 'f', version: 1, stale: false, terms: [], notes: [], dates: [], mappings: [], roles: [], date_choices: [], database_notes: [], review: [] }
+const context: DatasetContext = { database: 'x.db', fingerprint: 'f', version: 1, stale: false, terms: [], notes: [], dates: [], mappings: [], roles: [], date_choices: [], database_notes: [], review: [], metrics: [], dimensions: [], segments: [] }
 
 describe('workspace vocabulary', () => {
   it('builds table, column and value terms, whatever characters names contain', () => {
