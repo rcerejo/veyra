@@ -80,15 +80,19 @@ def test_answers(ask,question,expected):
     'Bottom 3 countries by customers in March 2026',
     'Which 2 countries have the lowest total revenue?',
     'Which country has the highest revenue per customer?',
-    'Total revenue and number of orders by country',
     'Total revenue and orders by month',
     'Average number of orders by country',
-    'Total revenue and average revenue',
     'Orders by day and month',
     'Weekly happiness',
 ])
 def test_ambiguous_or_unsupported_rankings_ask(ask,question):
     assert ask(question).get('status')=='clarification_required'
+
+
+def test_two_measures_stand_side_by_side(ask):
+    # Order 7 has no customer and no revenue. It is still an order.
+    assert rows(ask('Total revenue and average revenue')) == [[590, 590/6]]
+    assert sorted(rows(ask('Total revenue and number of orders by country')), key=str) == [['CA', 30, 2], ['US', 60, 3], [None, 500, 2]]
 
 
 def test_non_additive_measure_offers_total_or_average(ask):

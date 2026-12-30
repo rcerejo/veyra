@@ -10,12 +10,13 @@ Type a question in your own words. Veyra answers when it can account for every w
 | Ranges | orders between 50 and 100 · orders over $100 |
 | Leaving out | revenue excluding refunded orders · customers not from US |
 | Averages | average order value · revenue per order ("by order" lists them) · average orders per customer · median order value |
-| Shares | what percentage of customers purchased |
+| Shares | what percentage of customers purchased · what percentage of customers had revenue over 1000 · what percentage of customers placed an order within 30 days of signing up |
+| Two or more figures | average order value and number of refunds by month in 2026 |
 | Rankings | top 5 customers by revenue in March |
 | Dates | revenue last quarter · orders between March 1 and March 15 2025 · new customers per month |
 | Change | revenue growth month over month · compare revenue in March vs April |
 | What people did | customers who never ordered · customers with more than 3 orders |
-| Time between two dates | average days from signup to first order by country · median days from order to delivery · how many customers took more than 30 days to place their first order |
+| Time between two dates | average days from signup to first order by country · median days from order to delivery · how many customers took more than 30 days to place their first order · average days between orders · average days from first to second order |
 | Single rows | last 5 orders · revenue for user 5 |
 
 Retention, funnels, experiments and "why did it change" open the page that calculates them.

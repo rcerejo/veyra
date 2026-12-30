@@ -48,6 +48,11 @@ class Metric(Strict):
     default_days: int | None = Field(default=None, ge=1, le=3650)
     # elapsed: whole days from the date to the column, for every row or only the first row of each thing the date is of.
     first: bool = False
+    # Which of those rows ends the wait. With both dates on one table, it starts from the first row, or for "next" from the row before,
+    # and start names the table of the people or things whose rows they are.
+    pick: Literal['first', 'second', 'third', 'last', 'next'] = 'first'
+    # Rows from before the starting date do not count, so "within 30 days of signing up" cannot mean a year earlier.
+    since: bool = False
     summary: Literal['average', 'median', 'max', 'min'] = 'average'
     # The same measure one level down, used only when the question splits it further.
     detail: str | None = None
@@ -145,7 +150,7 @@ class Analysis(Strict):
     # The comparison period holds this many periods, and their average is compared.
     compare_average: int | None = Field(default=None, ge=1, le=120)
     # share: part of the whole. running: total so far. growth: change from the period before.
-    show: Literal['value', 'share', 'running', 'growth', 'mean', 'groups', 'top_share'] = 'value'
+    show: Literal['value', 'share', 'running', 'growth', 'mean', 'groups', 'top_share', 'group_share'] = 'value'
     percent_first: bool = False
     rank: Rank | None = None
     threshold: Threshold | None = None

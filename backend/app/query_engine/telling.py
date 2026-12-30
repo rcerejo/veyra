@@ -3,10 +3,11 @@
 Every figure in these sentences is a cell of the result. Nothing here explains a cause: a change
 is reported as a change.
 """
+import re
 from datetime import date, timedelta
 
 from app.query_engine.analysis import add_up, slug
-from app.query_engine.contracts import date_place
+from app.query_engine.contracts import counted_table, date_place
 from app.query_engine.naming import phrase
 from app.query_engine.reading import periods_words
 
@@ -63,16 +64,21 @@ def said(filter_):
 def dated_by(plan, known):
     """Which of its two dates a period applies to, for the time between two events."""
     metric = known[plan.metrics[0]]
-    return phrase(date_place(metric).split('.')[1]) if metric.kind == 'elapsed' else None
+    if metric.kind != 'elapsed':
+        return None
+    table, column = date_place(metric).split('.')
+    which = {'next': 'earlier '}.get(metric.pick, 'first ') if metric.first and table == metric.table else ''
+    return which + phrase(column)
 
 
-def gap_notes(metric, row, window=None):
+def gap_notes(metric, row, window=None, share=False):
     """Who is not in a figure for the time between two events, and for how many it runs backwards."""
     of = f' for {period(window, True)}' if window else ''
-    notes, noun = [], phrase(date_place(metric).split('.')[0] if metric.first else metric.table)
+    notes, noun = [], phrase(counted_table(metric) if metric.first and metric.pick != 'next' else metric.table)
     if row['without']:
-        what = f"no {metric.name.split(' to ', 1)[-1]} yet" if metric.first else 'only one of the two dates'
-        notes.append(f"{row['without']:,} of {row['everyone']:,} {noun} have {what}, so they are not in {'the figure' + of if of else 'this figure'}.")
+        what = 'no later one yet' if metric.pick == 'next' else f"no {metric.name.split(' to ', 1)[-1]}{' yet' * (not metric.since)}" if metric.first else 'only one of the two dates'
+        effect = 'and still count among all of them' if share else f"so they are not in {'the figure' + of if of else 'this figure'}"
+        notes.append(f"{row['without']:,} of {row['everyone']:,} {noun} have {what}, {effect}.")
     counted = row['everyone'] - (row['without'] or 0)
     if counted and row['same_day'] == counted:
         return notes, ['Both dates fall on the same day every time. This counts whole days, so it cannot show hours or minutes.']
@@ -88,11 +94,38 @@ def scope(plan, known):
     lines += [f"{'Share of' if f.part else 'Only'} rows where {said(f)}" for f in plan.filters]
     lines += [f"{'Share of' if r.part else 'Only'} {r.label}" for r in plan.related]
     by = [s.name.lower() for s in plan.splits] + ([{'weekday': 'day of the week'}.get(plan.grain, plan.grain)] if plan.grain else [])
-    if by and plan.show not in ('groups', 'top_share'):
+    if by and plan.show not in ('groups', 'group_share', 'top_share'):
         lines.append('Split by ' + ' and '.join(by))
     if plan.threshold and plan.threshold.on == 'value':
-        lines.append(f'{known[plan.metrics[0]].name} {periods_words((plan.threshold.operator, plan.threshold.value if plan.threshold.value % 1 else int(plan.threshold.value)))}')
+        lines.append(f"{'Share of ' + known[plan.metrics[0]].name.lower() + ' ' + limit_words(plan) + '%' if plan.show == 'share' else of_one(known[plan.metrics[0]], plan) + ' ' + limit_words(plan)}")
     return lines
+
+
+def limit_words(plan):
+    value = plan.threshold.value
+    return periods_words((plan.threshold.operator, value if value % 1 else int(value)))
+
+
+def of_one(metric, plan):
+    """The name of a measure where each person has one figure, which is no average: "days from signup date to first order"."""
+    alone = metric.kind == 'elapsed' and metric.first and metric.pick != 'next' and plan.show in ('groups', 'group_share')
+    return re.sub(r'^\w+ days', 'Days', metric.name) if alone else metric.name
+
+
+def having(metric, test, plan=None):
+    """ "More than 3 visits", but "gross revenue of more than 1,000"."""
+    return f'{test} {metric.name.lower()}' if metric.kind == 'count' else f'{(of_one(metric, plan) if plan else metric.name).lower()} of {test}'
+
+
+def did(metric, test):
+    """ "Took more than 30 days from signup date to first order", "had an order within 30 days of the signup date"."""
+    if metric.kind != 'elapsed':
+        return f'had {having(metric, test)}'
+    begun, ending = metric.name.split(' days from ', 1)[-1].removesuffix(' on or after it').split(' to ', 1) if ' to ' in metric.name else ('', '')
+    if metric.since and metric.pick == 'first' and test.startswith('at most') and ending:
+        ending = ending.removeprefix('first ')
+        return f"had {'an' if ending[0] in 'aeiou' else 'a'} {ending} within {test.removeprefix('at most ')} days of the {begun}"
+    return f"took {test} days {metric.name.split(' days ', 1)[-1]}"
 
 
 def reading(plan, known):
@@ -101,14 +134,14 @@ def reading(plan, known):
     text = {'share': f'Share of {names.lower()}', 'top_share': f'Share of {names.lower()} from the top {plan.rank.limit if plan.rank else ""}'.rstrip(), 'running': f'Running total of {names.lower()}',
         'growth': f'Change in {names.lower()} from one {plan.grain or "period"} to the next', 'mean': f'Average {names.lower()} per {plan.grain}'}.get(plan.show, names)
     by = [s.name.lower() for s in plan.splits] + ([{'weekday': 'day of the week'}.get(plan.grain, plan.grain)] if plan.grain and plan.show not in ('mean', 'growth') else [])
-    if plan.show == 'groups':
-        text = f'How many {plan.splits[0].name.lower()}s by {names.lower()}'
+    if plan.show in ('groups', 'group_share'):
+        text = f"{'How many' if plan.show == 'groups' else 'Share of all'} {plan.splits[0].name.lower()}s with {having(known[plan.metrics[0]], limit_words(plan), plan)}"
     elif by and plan.show != 'top_share':
         text += ' for each ' + ' and '.join(by)
     parts = [lead + ' and '.join(said(f) for f in chosen) for lead, chosen in (('only where ', [f for f in plan.filters if not f.part]), ('counting those where ', [f for f in plan.filters if f.part])) if chosen]
     parts += [f"{'counting' if r.part else 'only'} {r.label}" for r in plan.related]
-    if plan.threshold:
-        parts.append(f"{'change of' if plan.threshold.on == 'change' else 'only'} {periods_words((plan.threshold.operator, plan.threshold.value if plan.threshold.value % 1 else int(plan.threshold.value)))}")
+    if plan.threshold and plan.show not in ('groups', 'group_share'):
+        parts.append(f"{'change of' if plan.threshold.on == 'change' else 'only'} {limit_words(plan)}{'%' * (plan.show == 'share')}")
     if plan.rank and plan.show != 'top_share':
         order = ('highest' if plan.rank.descending else 'lowest') if plan.rank.by == 'value' else ('largest rise' if plan.rank.descending else 'largest fall') + (' in percent' if plan.rank.by == 'percent' else '')
         n = plan.rank.limit
@@ -164,11 +197,12 @@ def tell(plan, known, rows, today):
     called = lambda row: ' / '.join(name(row[g]) for g in groups)
     if plan.show == 'groups':
         count = next(iter(first.values()))
-        test = periods_words((plan.threshold.operator, plan.threshold.value if plan.threshold.value % 1 else int(plan.threshold.value)))
-        if metric.kind == 'elapsed':
-            wait = metric.name.split(' days ', 1)[-1]
-            return f'{number(count)} {plan.splits[0].name.lower()}{"" if count == 1 else "s"} took {test} days {wait}{where}{narrowed}.'
-        return f'{number(count)} {plan.splits[0].name.lower()}{"" if count == 1 else "s"} had {metric.name.lower()} of {test}{where}{narrowed}.'
+        test = limit_words(plan)
+        return f'{number(count)} {plan.splits[0].name.lower()}{"" if count == 1 else "s"} {did(metric, test)}{where}{narrowed}.'
+    if plan.show == 'group_share':
+        people = slug(plan.splits[0].name) + 's'
+        test = limit_words(plan)
+        return f"{number(first['share_percent'])}% of {'' if narrowed or where and plan.window else 'all '}{plan.splits[0].name.lower()}s {did(metric, test)}{where}{narrowed}: {number(first[people])} of {number(first[people + '_of_all'])}."
     if plan.show == 'top_share':
         return f"The top {plan.rank.limit} by {metric.name.lower()} made up {number(first['share_percent'])}% of it{where}{narrowed}: {number(first[main], unit)} of {number(first[main + '_of_all'], unit)}."
     if plan.show == 'share' and not groups:

@@ -80,6 +80,10 @@ describe('API client', () => {
   it('handles non-JSON server and successful proxy responses', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 500, json: async () => { throw new Error('HTML') } }))
     await expect(api.schema()).rejects.toThrow('server could not complete')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('<h1>Error</h1>', { status: 502 })))
+    await expect(api.schema()).rejects.toThrow('server could not complete')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 500 })))
+    await expect(api.schema()).rejects.toThrow('still starting')
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => { throw new Error('HTML') } }))
     await expect(api.schema()).rejects.toThrow('unreadable response')
   })

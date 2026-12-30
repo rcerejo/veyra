@@ -33,8 +33,17 @@ export default function App() {
   }, [])
   useEffect(() => { document.title = `${active} · Veyra` }, [active])
   const [health, setHealth] = useState<Health | null>(null)
-  const refreshHealth = useCallback(() => { api.health().then(setHealth).catch(() => setHealth(null)) }, [])
+  const [failures, setFailures] = useState(0)
+  const [restored, setRestored] = useState(0)
+  const refreshHealth = useCallback(() => { api.health().then(setHealth).catch(() => { setHealth(null); setFailures(count => count + 1) }) }, [])
   useEffect(() => { refreshHealth() }, [refreshHealth])
+  // The page can open before the backend is up. Keep looking, then load again what failed.
+  useEffect(() => {
+    if (!failures) return
+    if (health) { setFailures(0); setRestored(count => count + 1); return }
+    const timer = window.setTimeout(refreshHealth, 2000)
+    return () => window.clearTimeout(timer)
+  }, [failures, health, refreshHealth])
   return <div className="min-h-screen bg-ink text-slate-100">
     <nav className="flex gap-2 overflow-x-auto border-b border-white/10 p-3 md:hidden" aria-label="Workspace navigation">{navigation.map(([label])=><button key={label} aria-current={active===label?'page':undefined} onClick={()=>setActive(label)} className={`whitespace-nowrap rounded px-3 py-2 text-xs ${active===label?'bg-accent/10 text-accent':'text-slate-400'}`}>{label}</button>)}</nav>
     <aside className="fixed inset-y-0 left-0 hidden w-64 border-r border-white/[0.07] bg-[#0d1526] md:flex md:flex-col">
@@ -43,9 +52,9 @@ export default function App() {
       <div className="m-3 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 text-xs text-slate-400"><div className="mb-2 flex items-center gap-2 text-slate-300"><ShieldCheck size={15} className="text-emerald-400"/> Local workspace · preview</div>Files are stored locally. Model requests use your configured endpoint. Do not expose this app publicly.</div>
     </aside>
     <div className="md:pl-64"><header className="sticky top-0 z-10 flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] bg-ink/90 px-6 py-3 backdrop-blur lg:px-10"><div className="flex items-center gap-2 text-sm text-slate-300"><span className="grid h-7 w-7 place-items-center rounded-md bg-accent/15 text-xs font-bold text-accent">V</span> {active}</div><div className="flex flex-wrap items-center gap-2"><StatusPill active={health?.database.connected ?? false} label={health?.database.name ?? 'Database unavailable'}/><StatusPill active={health?.ollama.available ?? false} label={health?.ollama.available ? health.ollama.model : 'AI model off'}/><button onClick={refreshHealth} className="text-xs text-accent">Refresh status</button></div></header>
-      {!health && <div role="status" className="border-b border-amber-400/20 px-6 py-3 text-sm text-amber-200">Checking connection or unable to reach the backend. Keep the launcher terminal open, then refresh status.</div>}
+      {!health && <div role="status" className="border-b border-amber-400/20 px-6 py-3 text-sm text-amber-200">{failures ? 'Veyra is still starting, or its server has stopped. This page keeps trying. If it stays like this, check the launcher terminal.' : 'Connecting to Veyra…'}</div>}
       <WorkspaceBoundary key={active}>
-      <Suspense fallback={<p role="status" className="p-10 text-slate-400">Loading workspace…</p>}>{active === 'Overview' ? <Overview/> : active === 'Evaluation' ? <Evaluation/> : active === 'Investigations' ? <Investigations/> : active === 'Experimentation Lab' ? <ExperimentationLab/> : active === 'Ask Veyra' ? <AskVeyra database={health?.database.name ?? ''} onNavigate={setActive}/> : active === 'Saved' ? <Saved onNavigate={setActive}/> : active === 'Product Analytics' ? <ProductAnalytics/> : active === 'Schema Explorer' ? <SchemaExplorer/> : active === 'Settings' ? <SettingsPage onDatabaseChanged={refreshHealth} onReview={() => setActive('Schema Explorer')}/> : <Empty title={active} description="This workspace is intentionally reserved for a later VEYRA phase." icon={<Activity/>}/>}</Suspense>
+      <Suspense key={active === 'Ask Veyra' ? 'ask' : restored} fallback={<p role="status" className="p-10 text-slate-400">Loading workspace…</p>}>{active === 'Overview' ? <Overview/> : active === 'Evaluation' ? <Evaluation/> : active === 'Investigations' ? <Investigations/> : active === 'Experimentation Lab' ? <ExperimentationLab/> : active === 'Ask Veyra' ? <AskVeyra database={health?.database.name ?? ''} onNavigate={setActive}/> : active === 'Saved' ? <Saved onNavigate={setActive}/> : active === 'Product Analytics' ? <ProductAnalytics/> : active === 'Schema Explorer' ? <SchemaExplorer/> : active === 'Settings' ? <SettingsPage onDatabaseChanged={refreshHealth} onReview={() => setActive('Schema Explorer')}/> : <Empty title={active} description="This workspace is intentionally reserved for a later VEYRA phase." icon={<Activity/>}/>}</Suspense>
       </WorkspaceBoundary>
     </div>
   </div>
