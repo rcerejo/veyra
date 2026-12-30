@@ -15,6 +15,7 @@ Type a question in your own words. Veyra answers when it can account for every w
 | Dates | revenue last quarter · orders between March 1 and March 15 2025 · new customers per month |
 | Change | revenue growth month over month · compare revenue in March vs April |
 | What people did | customers who never ordered · customers with more than 3 orders |
+| Time between two dates | average days from signup to first order by country · median days from order to delivery · how many customers took more than 30 days to place their first order |
 | Single rows | last 5 orders · revenue for user 5 |
 
 Retention, funnels, experiments and "why did it change" open the page that calculates them.
@@ -44,6 +45,7 @@ Define your measures once in **Schema Explorer → Business definitions**, such 
 - **A month without a year** is the one in your data. If there are several, Veyra asks which.
 - **"Not US"** keeps rows with no country. "Per customer" includes customers with none.
 - **Between** two dates includes both days.
+- **Days from signup to first order** are whole calendar days, averaged over people who have ordered. The answer says how many have not, and are left out. A period picks people by when they signed up, so "in 2025" alone is asked about. Veyra cannot yet measure to the second, last or next order.
 - **Your saved row filters** apply, as on the dashboards. Choose **Use all rows** to ask without them. A filter on a column the question mentions is not applied, and the answer says so.
 - **Words Veyra does not know** can be taught from the question itself.
 

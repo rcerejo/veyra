@@ -9,11 +9,12 @@ The benchmark's contracts are in [`contracts.json`](../benchmarks/ground_truth/c
 | Field | Meaning |
 | --- | --- |
 | `id`, `name`, `also_called` | The words people use |
-| `kind` | `count`, `sum`, `average`, `median`, `min`, `max`, `count_distinct`, `ratio`, `difference`, `repeat`, `returning`, `first` |
+| `kind` | `count`, `sum`, `average`, `median`, `min`, `max`, `count_distinct`, `ratio`, `difference`, `repeat`, `returning`, `first`, `elapsed` |
 | `table`, `column` | What is measured. No SQL can be entered |
 | `date` | The date a period applies to, here or on a table each row belongs to |
 | `only` | Values to keep or leave out, such as `status` is `completed` |
 | `of`, `by`, `minus` | The two metrics a ratio or difference is made from |
+| `first`, `summary` | For `elapsed`, the days from `date` to `column`: `first` counts only the first row for each person or thing that `date` describes, and `summary` is `average`, `median`, `min` or `max` |
 | `default_days` | The period used when none is named |
 | `detail` | The same measure one level down, for questions about products rather than orders |
 | `description`, `unit` | What the reader is shown |
@@ -28,7 +29,7 @@ A **dimension** names a way to split numbers and every column that holds it. "Ch
 2. **Each part of a measure keeps its own date.** A refund lowers net revenue in the month it is paid, not the month of the order.
 3. **A join that would count a row twice is refused.** Refunds belong to orders, so "refunds by product" is declined.
 4. **Periods.** "Last N days" is N whole days before today. "Last month" is the calendar month. A period that is not over is compared with the whole one before it, and the answer says so; "month to date vs last month" compares the same number of days. Weeks start on Monday. Days are UTC.
-5. **Empty is not zero.** A rate with nothing to divide by has no value. Rows with no region are shown as "(not recorded)".
+5. **Empty is not zero.** A rate or average with nothing in it has no value, and cannot be compared with one that has. Rows with no region are shown as "(not recorded)".
 6. **Averages per day, week or month** divide by every one in the period, including those with nothing.
 7. **Saved row filters** apply to everything built from the filtered rows.
 

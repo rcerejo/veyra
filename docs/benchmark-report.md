@@ -107,6 +107,8 @@ The "Read as" line does more for a new kind of mistake, if it is read: in 4 of t
 
 The held-out set gave 56 of 60 on this version (55 before), with 2 of 45 answers wrong. One more right answer is within chance. The tables above are from the earlier version and have not been replaced.
 
+The time between two dates ("days from signup to first order") was added later. It was the one development question still declined, so that set is now 180 of 180 and validation 60 of 60. Both sets were open while this was built, so neither says how new questions will do. The held-out set was not run again. The scorer marks that answer as an unsupported claim (1 of 180), because its note "270 of 900 customers have no first order yet" comes from a second count that is not in the result shown. The count is checked against hand-written SQL in the [tests](../backend/tests/test_elapsed.py); the scorer was left as it is.
+
 ## How far to trust this
 
 - **Not blind.** The questions, reference SQL and product changes have the same author. Someone else's questions would probably score lower.

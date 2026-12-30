@@ -19,9 +19,9 @@ PLAIN = set('''a an the this that these those there here it its their them they 
     in on at of for from to by with within during into onto over across through via under between among and or as so than then per each every all any both either but if while
     many much number count total sum overall altogether combined whole entire figure result data breakdown broken down split analysis
     s d re ve ll m t id hi hello hey ok okay just also ever still really actually currently now far such same different distinct unique individual separate various single
-    come came coming place placed take took taken happen happened occur occurred make made receive received issue issued exist go went gone going turn put bring brought
+    come came coming place placed placing take took taken happen happened occur occurred make made receive received issue issued exist go went gone going turn put bring brought
     generate generated generating contain contained containing include included including appear appeared offer offered experience experienced add added raise raised open opened last lasted lasting serve served hold held use used
-    long big large small kind type sort term one thing something anything everything row record entry item list listed name named called detail date starting ending
+    long big large small kind type sort term one thing something anything anyone anybody someone somebody everything row record entry item list listed name named called detail date starting ending
     company business say said about around roughly dollars dollar euros pounds together along exactly only up against equal equals inclusive inclusively nonmissing belong belonging belongs relationship log'''.split())
 # A follow-up also says what to do with the answer before.
 COMMANDS = set('use instead switch change remove drop take keep back filter break start again now also add exclude include show without sort order rather actually over fresh'.split())
@@ -51,6 +51,7 @@ SHOWN = [
     (r'versus|vs|compare|compared|comparison|comparing', lambda s: s.has(exp.Sub, exp.Group, exp.Window) or len(s.bounds) > 2),
     (r'heavier|lighter|older|younger|faster|slower|negative|positive|nonzero', lambda s: s.has(exp.GT, exp.GTE, exp.LT, exp.LTE, exp.NEQ)),
     (r'tie|break|breaking|ascending|descending|asc|desc', lambda s: s.has(exp.Order)),
+    (r'gap|interval|delay|lag|wait|waits|waited|waiting|pass|passed|passes|elapse|elapsed|elapses|soon|quickly', lambda s: 'JULIANDAY(' in s.text),
     (r'null|missing|unknown|blank|empty|recorded|known', lambda s: s.has(exp.Is)),
     (r'worth|value|amount|money|dollar|cash|spent|paid|pay|earn|earned', lambda s: s.has(exp.Sum, exp.Avg, exp.Max, exp.Min)),
     (r'sell|sold|selling|bought|buy|purchase|purchased', lambda s: s.mentions('order|sale|sold|purchase|invoice|transaction|item')),

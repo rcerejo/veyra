@@ -31,7 +31,7 @@ class Metric(Strict):
     name: str = Field(min_length=2, max_length=120)
     also_called: list[str] = Field(default_factory=list, max_length=20)
     description: str = Field(default='', max_length=500)
-    kind: Literal['count', 'sum', 'average', 'median', 'max', 'min', 'count_distinct', 'ratio', 'difference', 'repeat', 'returning', 'first']
+    kind: Literal['count', 'sum', 'average', 'median', 'max', 'min', 'count_distinct', 'ratio', 'difference', 'repeat', 'returning', 'first', 'elapsed']
     table: str | None = None
     column: str | None = None
     # The date a period applies to: a column of the table, or table.column of one it belongs to.
@@ -46,6 +46,9 @@ class Metric(Strict):
     start: str | None = None
     days: int | None = Field(default=None, ge=1, le=3650)
     default_days: int | None = Field(default=None, ge=1, le=3650)
+    # elapsed: whole days from the date to the column, for every row or only the first row of each thing the date is of.
+    first: bool = False
+    summary: Literal['average', 'median', 'max', 'min'] = 'average'
     # The same measure one level down, used only when the question splits it further.
     detail: str | None = None
     unit: Literal['currency', 'number', 'percent', 'date'] = 'number'
@@ -54,7 +57,7 @@ class Metric(Strict):
     @model_validator(mode='after')
     def complete(self):
         needs = {'ratio': ('of', 'by'), 'difference': ('of', 'minus'), 'count': ('table',), 'returning': ('table', 'column', 'date', 'start', 'days'),
-            'repeat': ('table', 'column', 'date'), 'first': ('table', 'column', 'date')}.get(self.kind, ('table', 'column'))
+            'repeat': ('table', 'column', 'date'), 'first': ('table', 'column', 'date'), 'elapsed': ('table', 'column', 'date')}.get(self.kind, ('table', 'column'))
         missing = [n for n in needs if getattr(self, n) is None]
         if missing:
             raise ValueError(f'{self.name} is a {self.kind} and needs {", ".join(missing)}')

@@ -9,6 +9,7 @@ import re
 from types import SimpleNamespace
 
 from app.query_engine import periods
+from app.query_engine.elapsed import check_period, purchase_words, read_elapsed
 from app.query_engine.contracts import DefinitionError, Definitions, date_place, key, numeric, reach, route
 from app.query_engine.naming import is_date_name, is_identifier, phrase, singular, value_spans, words
 from app.query_engine.periods import NUMBERS, PeriodError
@@ -77,6 +78,7 @@ class Reader:
         self.asked = question
         self.original, self.text = flat(question)
         self.catalog, self.today, self.previous = catalog, today, previous
+        self.elapsed = self.longest = None
         self.known = Definitions(definitions.metrics.values(), definitions.dimensions, definitions.segments, previous.local if previous else ())
         self.years = years or (lambda place, bare: [])
         self.readings, self.local, self.filters, self.dropped = [], {}, [], []
@@ -309,7 +311,7 @@ class Reader:
         """Where defined names stand in the original question."""
         self.find_metrics()
         same = len(self.original) == len(self.asked)
-        return [(s, e) for _, s, e in self.spans] if same else []
+        return [(s, e) for _, s, e in self.spans] + purchase_words(self) if same else []
 
     def metric_words(self):
         for m, start, end in self.spans:
@@ -565,6 +567,9 @@ class Reader:
             if not 1 <= number <= 1000:
                 raise Unread(f'"{m[0]}" does not leave anything to show. Use a number between 1 and 1000.')
         high, low = re.search(rf'\b(?:{HIGH})\b', text), re.search(rf'\b(?:{LOW})\b', text)
+        if self.longest is not None and not (high or low):
+            self.rank, self.rank_word, self.falls = Rank(descending=self.longest, limit=number), 'top', False
+            return
         fast = re.search(rf'\b({FAST})\b', text)
         up, down = re.search(rf'\b(?:{UP})\b', text), re.search(rf'\b(?:{DOWN})\b', text)
         if high and low:
@@ -1195,6 +1200,8 @@ class Reader:
         return merged
 
     def reaches(self, metric, columns):
+        if metric.kind == 'elapsed' and metric.first:
+            return reach(self.catalog, date_place(metric).split('.')[0], columns)
         if metric.kind in ('returning', 'first'):
             start = metric.start.split('.')[0] if metric.start and metric.start != 'first' else route(self.catalog, metric.table, metric.table) is None
             table = start or next((parent for pairs, parent in self.parents(metric.table) if pairs[0][0] == metric.column), metric.table)
@@ -1213,6 +1220,7 @@ class Reader:
             self.known.local = {}
         self.gross = None
         self.find_metrics()
+        read_elapsed(self)
         self.gross_and_net()
         self.head()
         self.side_by_side()
@@ -1278,6 +1286,8 @@ class Reader:
         """ "How many customers have more than 5 completed orders": one number per customer, then a count."""
         if self.subject and self.metrics and self.metrics[0] != f'count:{self.subject}' and self.limits and not self.component(self.metrics[0]).table == self.subject:
             split = next((s for _, s in self.dimension_names() if self.owner_of(s) == self.subject), None)
+            if split and (share := re.search(r'\b(?:what |which )?(?:percent(?:age)?|share|proportion|fraction)(?: of)?\b', self.whole_text)):
+                raise Unread(f'I can count the {phrase(self.subject)} that pass a limit, but not yet work out what share they are.', 'unsupported', [self.original[:share.start()] + ('How many' if not share.start() else 'how many') + self.original[share.end():]])
             if split:
                 self.splits = [(split, 0, 0, True, False), *[s for s in self.splits if s[0].name != split.name]]
                 self.show = 'groups'
@@ -1324,6 +1334,10 @@ class Reader:
         if len(self.limits) > 1:
             raise Unread('Use one "more than" or "less than" condition at a time.')
         operator, value, start, end = self.limits[0]
+        if self.elapsed and operator != 'eq' and self.splits and re.fullmatch(rf'(?:[\s{GONE}]|\b(?:is|are|was|were|of|that|which|has|have|had|takes?|took)\b)*', self.text[self.elapsed[1]:start]):
+            self.threshold = Threshold(operator=operator, value=value)
+            self.grab(rf'(?<={GONE})\s*days?\b')
+            return
         columns = [(phrase(c), (t, c)) for t in self.catalog.tables for c in self.number_columns(t)]
         named = [o for o, s, e in self.phrases(columns)]
         table = self.component(metrics[0]).table
@@ -1566,6 +1580,7 @@ class Reader:
         self.per_person()
         self.signups()
         self.attached_dates()
+        check_period(self)
         self.population_dates()
         self.newcomers()
         self.place_limits(self.metrics)

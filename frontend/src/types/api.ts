@@ -85,7 +85,7 @@ export interface Conversation { database: string; fingerprint: string; analysis:
 export interface MetricContract {
   id: string; name: string; also_called?: string[]; description?: string; kind: string; table?: string | null; column?: string | null; date?: string | null
   only?: { table: string; column: string; keep?: 'only' | 'except'; values: (string | number | null)[] }[]
-  of?: string | null; by?: string | null; minus?: string | null; days?: number | null
+  of?: string | null; by?: string | null; minus?: string | null; days?: number | null; first?: boolean; summary?: string
 }
 export interface DimensionContract { name: string; also_called?: string[]; columns: string[] }
 export interface SegmentContract { name: string; also_called?: string[]; dimension: string; values: string[] }
