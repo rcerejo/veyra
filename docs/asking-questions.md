@@ -19,6 +19,14 @@ Type a question in your own words. Veyra answers when it can account for every w
 
 Retention, funnels, experiments and "why did it change" open the page that calculates them.
 
+## Follow-up questions
+
+After an answer, ask the next one in the box below it: "only enterprise", "by region", "what about the month before?". The rest of the question stays as it was, and the answer lists every condition in force. "Start over" clears it.
+
+## Business definitions
+
+Define your measures once in **Schema Explorer → Business definitions**, such as revenue as completed orders only. Every answer that uses one shows its definition. Without definitions, Veyra adds up the columns it finds and asks more often. See [semantic contracts](semantic-contracts.md).
+
 ## How words are read
 
 - **A month without a year** is the one in your data. If there are several, Veyra asks which.
