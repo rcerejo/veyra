@@ -6,7 +6,7 @@ the definitions and the schema: the same plan always gives the same query.
 """
 from datetime import date
 
-from app.query_engine.contracts import DefinitionError, Definitions, check_metric, date_place, key, reach, route
+from app.query_engine.contracts import DefinitionError, Definitions, check_metric, counted_table, date_place, key, reach, route
 from app.query_engine.naming import phrase, tokens, words
 from app.query_engine.semantic import months_from
 
@@ -279,26 +279,40 @@ class Compiler:
         return groups, f"{ {'average': 'AVG', 'max': 'MAX', 'min': 'MIN'}[how]}({column})", source if isinstance(source, str) else source.sql(), where
 
     def first_gap(self, metric, window, places, filters, related):
-        """Days from a date each person has once to their first row, with a row for everyone who has the date."""
+        """Days to somebody's first, second, third or last row, or from each of their rows to the next.
+
+        One row for everyone who has the starting date, also when the second date has not come yet.
+        """
         if metric.id not in self.used:
             self.used.append(metric.id)
         begins, ends = date_place(metric), f'{metric.table}.{metric.column}'
+        same = begins.split('.')[0] == metric.table
         self.dates += [begins, ends]
-        inner, source = Source(self.catalog, metric.table, self.filtered), Source(self.catalog, begins.split('.')[0], self.filtered)
+        inner, source = Source(self.catalog, metric.table, self.filtered), Source(self.catalog, counted_table(metric), self.filtered)
         for name, columns in places:
             if reach(self.catalog, source.table, columns) is None:
-                raise PlanError(f'{metric.name} cannot be split or filtered by {name.lower()}: each {phrase(source.table)} row counts once, and is not linked to one {name.lower()}.')
+                raise PlanError(f'{metric.name} cannot be split or filtered by {name.lower()}: it is worked out for each {phrase(source.table)} row, which is not linked to one {name.lower()}.')
         child, pairs, _ = route(self.catalog, metric.table, source.table)[-1]
-        person = inner.column(f'{child}.{pairs[0][0]}')
+        person, at = inner.column(f'{child}.{pairs[0][0]}'), inner.column(ends)
         keep = [f'{person} IS NOT NULL', *[test(as_filter(r), inner.column(f'{r.table}.{r.column}')) for r in metric.only], *inner.guards()]
-        first = f"(SELECT {person} AS person, MIN({inner.column(ends)}) AS ended {inner.sql()} WHERE {' AND '.join(keep)} GROUP BY 1) AS firsts"
-        started, groups = source.column(begins), self.splits(source)
+        if metric.since:
+            keep.append(f'DATE({at}) >= DATE({inner.column(begins)})')
+        rows = f"{inner.sql()} WHERE {' AND '.join(keep)}"
+        if metric.pick == 'next':
+            waits = f'SELECT {person} AS person, {at} AS started, LEAD({at}) OVER (PARTITION BY {person} ORDER BY {at}) AS ended {rows}'
+        elif metric.pick in ('second', 'third'):
+            place = {'second': 2, 'third': 3}[metric.pick]
+            waits = f'SELECT person, MIN(at) AS started, MAX(CASE WHEN place = {place} THEN at END) AS ended FROM (SELECT {person} AS person, {at} AS at, ROW_NUMBER() OVER (PARTITION BY {person} ORDER BY {at}) AS place {rows}) GROUP BY person'
+        else:
+            last = f'CASE WHEN COUNT(*) > 1 THEN MAX({at}) END' if same else f'MAX({at})'
+            waits = f"SELECT {person} AS person, {f'MIN({at}) AS started, ' * same}{last if metric.pick == 'last' else f'MIN({at})'} AS ended {rows} GROUP BY 1"
+        started, groups = quote('waits') + '."started"' if same else source.column(begins), self.splits(source)
         where = [test(f, source.column(reach(self.catalog, source.table, f.columns))) for f in filters] + [self.related(source, r) for r in related]
-        where += between(started, window) + source.guards()
+        where += [f'{started} IS NOT NULL'] * same + between(started, window) + source.guards()
         if self.plan.grain:
             groups.append((self.plan.grain, bucket(self.plan.grain, started)))
-        text = f"{source.sql()} LEFT JOIN {first} ON {quote('firsts')}.\"person\" = {field(f'{source.table}.{pairs[0][1]}')}"
-        return groups, self.days(started, f'{quote("firsts")}."ended"'), text, where
+        text = f"{source.sql()} LEFT JOIN ({waits}) AS waits ON {quote('waits')}.\"person\" = {field(f'{source.table}.{pairs[0][1]}')}"
+        return groups, self.days(started, f'{quote("waits")}."ended"'), text, where
 
     def gaps(self):
         """For times between two dates, in each period: a query for how many have no second date, and how many run backwards."""
@@ -467,7 +481,7 @@ class Compiler:
             extra = [('share_percent', f'100.0 * COALESCE({main}, 0) / NULLIF({whole}, 0)' if self.parted else f'100.0 * {main} / NULLIF(SUM({main}) OVER (), 0)')]
             values += [whole] * self.parted
             ranks['value'] = quote('share_percent')
-        if extra or plan.threshold or plan.rank and plan.rank.within or plan.show in ('mean', 'groups', 'top_share'):
+        if extra or plan.threshold or plan.rank and plan.rank.within or plan.show in ('mean', 'groups', 'top_share', 'group_share'):
             steps = [*steps, ('result', body)]
             if extra:
                 steps.append(('compared', f"SELECT {', '.join([*labels, *values, *[f'{e} AS {quote(a)}' for a, e in extra]])} FROM result"))
@@ -493,6 +507,11 @@ class Compiler:
             if plan.show == 'groups':
                 name = slug(plan.splits[0].name)
                 return self.done(steps, f"SELECT COUNT(*) AS {quote(name if name.endswith('s') else name + 's')} FROM {table}" + (f" WHERE {' AND '.join(where)}" if where else ''), '')
+            if plan.show == 'group_share':
+                name = slug(plan.splits[0].name)
+                over = f"(SELECT COUNT(*) FROM {table} WHERE {' AND '.join([*where, f'{labels[0]} IS NOT NULL'])})"
+                everyone = self.everyone()
+                return self.done(steps, f'SELECT 100.0 * {over} / NULLIF({everyone}, 0) AS "share_percent", {over} AS {quote(name + "s")}, {everyone} AS {quote(name + "s_of_all")}', '')
             if plan.show == 'top_share':
                 top = f'SELECT {main} FROM {table} WHERE {labels[0]} IS NOT NULL ORDER BY {main} DESC LIMIT {plan.rank.limit}'
                 return self.done(steps, f'SELECT 100.0 * (SELECT SUM({main}) FROM ({top})) / NULLIF(SUM({main}), 0) AS "share_percent", (SELECT SUM({main}) FROM ({top})) AS {main}, SUM({main}) AS {quote(slug(plan.metrics[0]) + "_of_all")} FROM {table}', '')
@@ -524,6 +543,22 @@ class Compiler:
             where_text = f" WHERE {' AND '.join(where)}" if where else ''
         tail = (f" ORDER BY {', '.join(order)}" if order else '') + (f' LIMIT {rank.limit}' if rank and rank.limit else '')
         return self.done(steps, body + where_text, tail)
+
+    def everyone(self):
+        """How many people or things a share of them is out of: all that the conditions on them leave, whether or not they have the measure."""
+        plan, metric = self.plan, self.known[self.plan.metrics[0]]
+        if len(plan.splits) != 1 or plan.grain:
+            raise PlanError('I can work out one such share at a time, not one for each group. Ask about one group, or leave the split out.')
+        if not plan.threshold or plan.threshold.operator in ('lt', 'lte', 'eq') and metric.kind != 'elapsed':
+            raise PlanError('A share of these cannot be worked out: those with nothing at all would be missing from it.')
+        table = plan.splits[0].columns[0].split('.')[0]
+        source = Source(self.catalog, table, self.filtered)
+        where = [test(f, source.column(place)) for f in plan.filters if (place := reach(self.catalog, table, f.columns))]
+        where += [self.related(source, r) for r in plan.related]
+        if metric.kind == 'elapsed' and metric.first and date_place(metric).split('.')[0] == table:
+            where += between(source.column(date_place(metric)), plan.window)
+        where += source.guards()
+        return f"(SELECT COUNT(*) {source.sql()}{' WHERE ' + ' AND '.join(where) if where else ''})"
 
     def periods(self):
         """SQL for how many days, weeks or months the question covers, within the dates that have data."""

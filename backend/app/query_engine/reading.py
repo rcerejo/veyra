@@ -10,7 +10,8 @@ from types import SimpleNamespace
 
 from app.query_engine import periods
 from app.query_engine.elapsed import check_period, purchase_words, read_elapsed
-from app.query_engine.contracts import DefinitionError, Definitions, date_place, key, numeric, reach, route
+from app.query_engine.together import crossed, missed, read_together
+from app.query_engine.contracts import DefinitionError, Definitions, counted_table, date_place, key, numeric, reach, route
 from app.query_engine.naming import is_date_name, is_identifier, phrase, singular, value_spans, words
 from app.query_engine.periods import NUMBERS, PeriodError
 from app.schemas.analysis import Analysis, Filter, Metric, Rank, Related, Split, Threshold
@@ -493,7 +494,10 @@ class Reader:
                     self.filters.append({'start': start, 'end': end, 'owners': {(split.name, tuple(split.columns)): [None]}, 'negated': False, 'linked': False})
                     self.take(m.start(), end + (tail.end() if tail else 0))
                     continue
-            if table and counted and counted.end() == start:
+            between = counted and start >= counted.end() and self.text[counted.end():start]
+            # "How many enterprise customers had more than ...": a condition stands between the two.
+            described = between and self.limits and GONE in between and not between.strip(f' {GONE}') and any(counted.end() <= f['start'] and f['end'] <= start for f in self.filters if 'start' in f)
+            if table and counted and (counted.end() == start or described):
                 self.subject = table
                 self.entities.append((table, start, end))
                 if re.match('per|share|prop|frac|%', counted[0].strip()):
@@ -833,7 +837,7 @@ class Reader:
         """ "Total value of cancelled orders" adds up an amount. A count would be a wrong answer to it."""
         m = re.search(r'\b(?:(?:total|combined|overall|average|avg|mean)\s+)?(value|worth|amount)\s+of\b', self.whole_text)
         metric = self.component(self.metrics[0]) if len(self.metrics) == 1 else None
-        if not m or metric is None or metric.kind != 'count' or self.show in ('groups', 'mean') or re.search(r'\b(?:how many|number of|count)\b', self.whole_text):
+        if not m or metric is None or metric.kind != 'count' or self.show in ('groups', 'group_share', 'mean') or re.search(r'\b(?:how many|number of|count)\b', self.whole_text):
             return
         money = [c for c in self.number_columns(metric.table) if {'amount', 'total', 'value', 'price'} & set(words(c))]
         self.sure = self.defined = True
@@ -1201,7 +1205,7 @@ class Reader:
 
     def reaches(self, metric, columns):
         if metric.kind == 'elapsed' and metric.first:
-            return reach(self.catalog, date_place(metric).split('.')[0], columns)
+            return reach(self.catalog, counted_table(metric), columns)
         if metric.kind in ('returning', 'first'):
             start = metric.start.split('.')[0] if metric.start and metric.start != 'first' else route(self.catalog, metric.table, metric.table) is None
             table = start or next((parent for pairs, parent in self.parents(metric.table) if pairs[0][0] == metric.column), metric.table)
@@ -1218,6 +1222,19 @@ class Reader:
         if self.reset:
             self.previous = None
             self.known.local = {}
+        if (plan := read_together(self)):
+            return plan
+        plan = self.read_one()
+        if plan and plan.show == 'share' and plan.threshold and any(re.match(rf'\s*(?:the |our |all )?{re.escape(singular(phrase(x.name)))}s?\b', self.whole_text[self.share_at:]) for x in plan.splits):
+            split = plan.splits[0].name.lower()
+            raise Unread(f'I can work out what share of the rows in a table pass a limit, but {split} is a value, not a table. Ask for {self.name(plan.metrics)} by {split} instead.', 'unsupported')
+        if plan and not self.follows and (other := missed(self, plan)):
+            raise Unread(f'I read {self.name(plan.metrics)}, but could not put "{other}" beside it. Ask for them one at a time.', 'unclear', [self.known[m].name for m in plan.metrics if m in self.known.metrics])
+        if plan and not self.follows and crossed(self, plan):
+            raise Unread('Each measure here has a condition of its own, and one answer applies every condition to both. Ask for them one at a time.')
+        return plan
+
+    def read_one(self):
         self.gross = None
         self.find_metrics()
         read_elapsed(self)
@@ -1286,11 +1303,9 @@ class Reader:
         """ "How many customers have more than 5 completed orders": one number per customer, then a count."""
         if self.subject and self.metrics and self.metrics[0] != f'count:{self.subject}' and self.limits and not self.component(self.metrics[0]).table == self.subject:
             split = next((s for _, s in self.dimension_names() if self.owner_of(s) == self.subject), None)
-            if split and (share := re.search(r'\b(?:what |which )?(?:percent(?:age)?|share|proportion|fraction)(?: of)?\b', self.whole_text)):
-                raise Unread(f'I can count the {phrase(self.subject)} that pass a limit, but not yet work out what share they are.', 'unsupported', [self.original[:share.start()] + ('How many' if not share.start() else 'how many') + self.original[share.end():]])
             if split:
                 self.splits = [(split, 0, 0, True, False), *[s for s in self.splits if s[0].name != split.name]]
-                self.show = 'groups'
+                self.show = 'group_share' if self.show == 'share' or re.search(r'\b(?:percent(?:age)?|share|proportion|fraction)\b|%', self.whole_text) else 'groups'
                 self.entities = [e for e in self.entities if e[0] != self.subject]
                 self.grab(r'\bhave|\bhad|\bwith|\bplaced|\bmade')
 
@@ -1342,15 +1357,15 @@ class Reader:
         named = [o for o, s, e in self.phrases(columns)]
         table = self.component(metrics[0]).table
         unit = next(((o, s, e) for o, s, e in self.phrases(columns) if o[0] == table and not self.text[end:s].strip()), None)
-        if unit and self.component(metrics[0]).kind == 'count' and self.show != 'groups':
+        if unit and self.component(metrics[0]).kind == 'count' and self.show not in ('groups', 'group_share'):
             (_, column), s, e = unit  # "Visits longer than 30 minutes".
             self.filters.append({'ready': Filter(name=phrase(column).capitalize(), columns=[f'{table}.{column}'], operator=operator, values=[value]), 'start': start, 'end': e})
             self.take(s, e)
             self.grab(r'\b(?:lasted|lasting|lasts|took|taking)\b')
             return
-        if self.subject and not named and len(own := self.number_columns(self.subject)) == 1 and self.show != 'groups':
+        if self.subject and not named and len(own := self.number_columns(self.subject)) == 1 and self.show not in ('groups', 'group_share'):
             named = [(self.subject, own[0])]
-        if named and self.show != 'groups' and metrics[0] not in self.known.metrics:
+        if named and self.show not in ('groups', 'group_share') and metrics[0] not in self.known.metrics:
             for owner, s, e in self.phrases(columns):
                 self.take(s, e)
             place = '.'.join(named[0])
@@ -1360,7 +1375,7 @@ class Reader:
                 return
         money = [c for c in self.number_columns(table)] if table else []
         money = [c for c in money if {'amount', 'total', 'value', 'price'} & set(words(c))]
-        if len(money) == 1 and self.show != 'groups' and operator != 'eq':
+        if len(money) == 1 and self.show not in ('groups', 'group_share') and operator != 'eq':
             # "Orders over 1,000", "products that cost more than 200": the amount of each row.
             nouns = [e for _, e in ((s, e) for t, s, e in self.mentioned if t == table)] + [e for _, _, e in self.spans if singular(self.whole_text[:e].split()[-1]) == singular(words(table)[-1])] + ([start] if self.subject == table and not self.mentioned else [])
             if any(e <= start and re.fullmatch(rf'(?:[\s{GONE}]|\b(?:were|was|are|is|that|which|worth|cost|costs|costing|valued|priced|at|had|have|with)\b)*', self.text[e:start]) for e in nouns):
@@ -1370,7 +1385,7 @@ class Reader:
                 return
         if operator == 'eq':
             raise Unread(f'Say what should be exactly {value}, such as "customers with exactly {value} orders".')
-        if self.splits or self.grain or self.show == 'groups' or self.follows and self.previous.splits:
+        if self.splits or self.grain or self.show in ('groups', 'group_share') or self.follows and self.previous.splits:
             self.threshold = Threshold(operator=operator, value=value)
             return
         raise Unread(f'Say what should be {periods_words(self.limits[0])}, such as "customers with revenue over 1,000".')
@@ -1714,7 +1729,7 @@ class Reader:
             if self.show == 'share':
                 for f in plan.filters:
                     f.part = f.name in {n.name for n in filters}
-        elif plan.show in ('groups', 'top_share', 'mean') and (self.metrics or splits or self.grain):
+        elif plan.show in ('groups', 'group_share', 'top_share', 'mean') and (self.metrics or splits or self.grain):
             plan.show = 'value'
         if plan.compare and not old.compare:
             plan.rank, plan.threshold = None, None

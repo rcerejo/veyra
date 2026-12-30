@@ -52,6 +52,7 @@ SHOWN = [
     (r'heavier|lighter|older|younger|faster|slower|negative|positive|nonzero', lambda s: s.has(exp.GT, exp.GTE, exp.LT, exp.LTE, exp.NEQ)),
     (r'tie|break|breaking|ascending|descending|asc|desc', lambda s: s.has(exp.Order)),
     (r'gap|interval|delay|lag|wait|waits|waited|waiting|pass|passed|passes|elapse|elapsed|elapses|soon|quickly', lambda s: 'JULIANDAY(' in s.text),
+    (r'consecutive|successive|next', lambda s: s.has(exp.Window, exp.GTE)),
     (r'null|missing|unknown|blank|empty|recorded|known', lambda s: s.has(exp.Is)),
     (r'worth|value|amount|money|dollar|cash|spent|paid|pay|earn|earned', lambda s: s.has(exp.Sum, exp.Avg, exp.Max, exp.Min)),
     (r'sell|sold|selling|bought|buy|purchase|purchased', lambda s: s.mentions('order|sale|sold|purchase|invoice|transaction|item')),

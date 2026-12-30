@@ -149,7 +149,6 @@ def test_one_row_with_only_one_date_is_left_out_and_said(plain):
     ('Average days between signup and order', 'many orders', 'Average days between signup and first order'),
     ('Average days from signup to first order in 2025', 'signup date or the first order date', 'Average days from signup to first order for customers who signed up in 2025?'),
     ('Average days between order and refund in 2025', 'order date or the refund date', 'Average days between order and refund for orders in 2025?'),
-    ('What percentage of customers took over 30 days from signup to first order?', 'share', 'How many customers took over 30 days from signup to first order?'),
 ])
 def test_what_has_two_readings_is_asked_with_a_question_that_works(shop, question, said, offer):
     body = shop(question)
@@ -158,7 +157,7 @@ def test_what_has_two_readings_is_asked_with_a_question_that_works(shop, questio
 
 
 @pytest.mark.parametrize('question', [
-    'Average days between orders', 'Average days between first and second order', 'Days from signup to last order', 'Average days from first order to first refund', 'Average days from first order to signup',
+    'Average days from first order to first refund', 'Average days from second to third order', 'Average days from first order to signup',
     'Total days between signup and first order', 'Average days from signup to first Software order', 'Average days from signup to first order by product category', 'Average days between signup and first login',
     'Average days from signup to first order without refunds', 'Average days from signup to first order over 1000', 'Revenue in the time between signup and first order', 'How many days had orders between January and March 2026?',
 ])

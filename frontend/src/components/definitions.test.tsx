@@ -20,6 +20,7 @@ describe('business definitions', () => {
     const all = [{ id: 'a', name: 'Refunds', kind: 'count', table: 'r' }, { id: 'b', name: 'Orders', kind: 'count', table: 'o' }]
     expect(describeMetric({ id: 'c', name: 'Refund rate', kind: 'ratio', of: 'a', by: 'b' }, all)).toBe('Refunds divided by orders.')
     expect(describeMetric({ id: 'd', name: 'Activation', kind: 'elapsed', table: 'orders', column: 'placed_on', date: 'customers.joined_on', first: true }, [])).toBe('Average days from customers.joined_on to the first orders.placed_on.')
+    expect(describeMetric({ id: 'd', name: 'Gap', kind: 'elapsed', table: 'orders', column: 'placed_on', date: 'orders.placed_on', start: 'customers', first: true, pick: 'next', summary: 'median' }, [])).toBe('Median days from orders.placed_on to the next orders.placed_on.')
   })
   it('refuses files that hold something else', () => {
     expect(readDefinitions('{"metrics":[{"id":"a"}]}', context).metrics).toHaveLength(1)

@@ -141,3 +141,18 @@ test('an unclear question asks, and points to the right page', async ({ page }) 
   await page.getByRole('button', { name: 'Open Product Analytics' }).click()
   await expect(page).toHaveURL(/#product-analytics/)
 })
+
+test('a page opened before the server is up recovers by itself', async ({ page }) => {
+  let up = false
+  await page.route('**/api/**', route => up ? route.continue() : route.fulfill({ status: 500, body: '' }))
+  await page.goto('/#ask-veyra')
+  await expect(page.getByText('This page keeps trying.')).toBeVisible()
+  await page.getByRole('textbox', { name: 'Question', exact: true }).fill('how many users are there')
+  await page.getByRole('button', { name: 'Ask', exact: true }).click()
+  await expect(page.getByText('Wait a few seconds and try again.')).toBeVisible()
+  up = true
+  await expect(page.getByText('This page keeps trying.')).toHaveCount(0)
+  await expect(page.getByRole('textbox', { name: 'Question', exact: true })).toHaveValue('how many users are there')
+  await page.getByRole('button', { name: 'Ask', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Answer' })).toBeVisible()
+})

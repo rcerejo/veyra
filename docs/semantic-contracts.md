@@ -15,6 +15,7 @@ The benchmark's contracts are in [`contracts.json`](../benchmarks/ground_truth/c
 | `only` | Values to keep or leave out, such as `status` is `completed` |
 | `of`, `by`, `minus` | The two metrics a ratio or difference is made from |
 | `first`, `summary` | For `elapsed`, the days from `date` to `column`: `first` counts only the first row for each person or thing that `date` describes, and `summary` is `average`, `median`, `min` or `max` |
+| `pick`, `since` | For `elapsed` with `first`: which later row ends the wait, `first`, `second`, `third` or `last`. `since` leaves out rows from before `date`. To measure between rows of one table, `date` is a column of that table, `start` names the table of the people, and `pick` can also be `next` |
 | `default_days` | The period used when none is named |
 | `detail` | The same measure one level down, for questions about products rather than orders |
 | `description`, `unit` | What the reader is shown |

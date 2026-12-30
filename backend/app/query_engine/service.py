@@ -208,7 +208,7 @@ class QueryService:
                 notes.append(f"{window.label[:1].upper()}{window.label[1:]} is not over: it holds the days up to {today.isoformat()} only.")
         if not rows or len(rows) == 1 and all(v in (None, 0) for v in rows[0].values()):
             notes.append(self._span(validated, catalog))
-        if plan.rank and plan.rank.limit and not plan.rank.within and plan.show != 'top_share' and len(rows) == plan.rank.limit:
+        if plan.rank and plan.rank.limit and not plan.rank.within and plan.show not in ('top_share', 'group_share') and len(rows) == plan.rank.limit:
             wider = plan.model_copy(update={'rank': plan.rank.model_copy(update={'limit': plan.rank.limit + 1})})
             more = self.adapter.execute_readonly(self._scope(validate_sql(compile_analysis(wider, catalog, known, today, filtered)[0], catalog), catalog, request.apply_filters)[0], plan.rank.limit + 1, self.settings.query_timeout_seconds)[1]
             by = {'change': 'change', 'percent': 'change_percent'}.get(plan.rank.by, 'share_percent' if plan.show == 'share' else slug(plan.metrics[0]))
@@ -220,7 +220,7 @@ class QueryService:
                 notes.append(f"{count} more in {phrase(plan.splits[0].columns[0].split('.')[0])} had nothing at all, so {'it is' if count == 1 else 'they are'} not ranked.")
         backwards = []
         for m, window, pairs in Compiler(plan, catalog, known, today, filtered).gaps():
-            left, turned = gap_notes(every[m], self.adapter.execute_readonly(self._scope(validate_sql(pairs, catalog), catalog, request.apply_filters)[0], 1, self.settings.query_timeout_seconds)[1][0], window if plan.compare else None)
+            left, turned = gap_notes(every[m], self.adapter.execute_readonly(self._scope(validate_sql(pairs, catalog), catalog, request.apply_filters)[0], 1, self.settings.query_timeout_seconds)[1][0], window if plan.compare else None, plan.show == 'group_share')
             notes += left
             backwards += turned
             if left and every[m].first and (plan.grain or window != plan.window):

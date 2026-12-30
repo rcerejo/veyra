@@ -5,7 +5,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   try { response = await fetch(path, init) }
   catch { throw new Error('Cannot reach VEYRA. Keep the launcher terminal open, check your connection, then try again.') }
   if (!response.ok) {
-    const body = await response.json().catch(() => ({ detail: response.statusText }))
+    const copy = response.status >= 500 ? response.clone?.() : undefined
+    const body = await response.json().catch(() => null)
+    // The page's own server answers with an empty error while the backend is not up.
+    if (!body && copy && !(await copy.text())) throw new Error('Veyra is still starting, or its server has stopped. Wait a few seconds and try again. If it stays like this, check the launcher terminal.')
     const fallback = response.status >= 500 ? 'The server could not complete this request. Check the launcher terminal and try again.' : 'Invalid request. Check the selected sources and relationship fields, words or phrases, question length, or date inputs.'
     throw new Error(typeof body?.detail === 'string' && body.detail ? body.detail : fallback)
   }

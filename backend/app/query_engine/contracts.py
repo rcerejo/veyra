@@ -79,6 +79,12 @@ def reach(catalog, table, places):
     return found[0][1] if found else None
 
 
+def counted_table(metric):
+    """For the time to a first or later row: the table of the people or things that wait."""
+    table = date_place(metric).split('.')[0]
+    return metric.start if table == metric.table else table
+
+
 def date_place(metric):
     return metric.date if metric.date is None or '.' in metric.date else f'{metric.table}.{metric.date}'
 
@@ -111,7 +117,7 @@ class Definitions:
 
     def same_as(self, metric):
         """A saved definition of exactly this measure, so an answer can show it."""
-        fields = ('kind', 'table', 'column', 'only', 'days', 'start', 'first', 'summary', *(['date'] if metric.kind == 'elapsed' else []))
+        fields = ('kind', 'table', 'column', 'only', 'days', 'start', 'first', 'pick', 'since', 'summary', *(['date'] if metric.kind == 'elapsed' else []))
         return next((m for m in self.metrics.values() if not m.only and m.default_days is None and all(getattr(m, f) == getattr(metric, f) for f in fields)), metric)
 
 
@@ -145,8 +151,12 @@ def check_metric(metric, catalog, local=False):
         if (metric.kind in ('returning', 'first') or metric.first) and rule.table != metric.table:
             raise DefinitionError(f'{metric.name}: conditions here have to be on {metric.table}.')
     if metric.kind == 'elapsed' and metric.first:
-        start = date_place(metric).split('.')[0]
-        path = route(catalog, metric.table, start)
+        start, own = counted_table(metric), date_place(metric).split('.')[0] == metric.table
+        path = route(catalog, metric.table, start) if start in catalog.tables else None
+        if metric.since and own:
+            raise DefinitionError(f'{metric.name}: "since" needs a starting date held by the people or things themselves.')
+        if own and metric.pick == 'first' or not own and metric.pick == 'next':
+            raise DefinitionError(f'{metric.name}: "{metric.pick}" does not fit a wait that starts from {date_place(metric)}.')
         if not path or len(path[-1][1]) != 1:
             raise DefinitionError(f'{metric.name}: the first of {metric.table} needs a date of something those rows belong to.')
     if metric.kind == 'returning' and metric.start != 'first':
@@ -208,4 +218,4 @@ def check_definitions(metrics, dimensions, segments, catalog, has_value, taken):
                 raise DefinitionError(f'{segment.name}: {segment.dimension} has no value "{value}".')
 
 
-__all__ = ['Definitions', 'DefinitionError', 'Metric', 'check_definitions', 'check_metric', 'date_place', 'key', 'links', 'numeric', 'reach', 'route']
+__all__ = ['counted_table', 'Definitions', 'DefinitionError', 'Metric', 'check_definitions', 'check_metric', 'date_place', 'key', 'links', 'numeric', 'reach', 'route']
