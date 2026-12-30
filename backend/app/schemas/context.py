@@ -2,6 +2,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.schemas.analysis import Dimension, Metric, Segment
+
 
 class ContextTerm(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
@@ -70,6 +72,9 @@ class ContextUpdate(BaseModel):
     notes: list[ContextNote] = Field(default_factory=list, max_length=5000)
     dates: list[DateDefault] = Field(default_factory=list, max_length=1000)
     mappings: list[TableMapping] = Field(default_factory=list, max_length=20)
+    metrics: list[Metric] = Field(default_factory=list, max_length=200)
+    dimensions: list[Dimension] = Field(default_factory=list, max_length=100)
+    segments: list[Segment] = Field(default_factory=list, max_length=100)
 
 
 class DatasetContext(BaseModel):
@@ -82,6 +87,10 @@ class DatasetContext(BaseModel):
     notes: list[ContextNote] = Field(default_factory=list)
     dates: list[DateDefault] = Field(default_factory=list)
     mappings: list[TableMapping] = Field(default_factory=list)
+    # What the business words mean. The only place a metric is defined.
+    metrics: list[Metric] = Field(default_factory=list)
+    dimensions: list[Dimension] = Field(default_factory=list)
+    segments: list[Segment] = Field(default_factory=list)
     # Computed on read, never stored: comments written in the database's own definition,
     # and undocumented columns whose names do not explain themselves.
     database_notes: list[ContextNote] = Field(default_factory=list)

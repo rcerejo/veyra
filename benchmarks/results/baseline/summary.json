@@ -1,0 +1,907 @@
+{
+  "conditions": {
+    "code_commit": "f1973f62bd60d7c6ead2cc5c7a2f2fac7630d1c3",
+    "uncommitted_changes": false,
+    "dataset": "commerce-v1",
+    "dataset_sha256": "306ea747a81408e9877baa061aac8c49ea8aac33cf85db8f0c34e5654996a1ba",
+    "contracts": "commerce-contracts-v1",
+    "business_definitions_given_as": "words only",
+    "as_of": "2026-07-15",
+    "model": "none (planning is deterministic)",
+    "prompt_version": null,
+    "runs": 3,
+    "identical_across_runs": "900/900",
+    "python": "3.12.3"
+  },
+  "overall": {
+    "end_to_end": {
+      "passed": 111,
+      "of": 300,
+      "percent": 37.0,
+      "ci95": [
+        31.7,
+        42.6
+      ]
+    },
+    "result_when_answer_expected": {
+      "passed": 42,
+      "of": 234,
+      "percent": 17.9,
+      "ci95": [
+        13.6,
+        23.4
+      ]
+    },
+    "executable_when_answer_expected": {
+      "passed": 66,
+      "of": 234,
+      "percent": 28.2,
+      "ci95": [
+        22.8,
+        34.3
+      ]
+    },
+    "right_when_answered": {
+      "passed": 42,
+      "of": 66,
+      "percent": 63.6,
+      "ci95": [
+        51.6,
+        74.2
+      ]
+    },
+    "semantic": {
+      "passed": 76,
+      "of": 210,
+      "percent": 36.2,
+      "ci95": [
+        30.0,
+        42.9
+      ]
+    },
+    "context": {
+      "passed": 1,
+      "of": 31,
+      "percent": 3.2,
+      "ci95": [
+        0.6,
+        16.2
+      ]
+    },
+    "conversation_turns": {
+      "passed": 2,
+      "of": 40,
+      "percent": 5.0,
+      "ci95": [
+        1.4,
+        16.5
+      ]
+    },
+    "whole_conversations": {
+      "passed": 0,
+      "of": 9,
+      "ci95": [
+        0.0,
+        29.9
+      ]
+    },
+    "answer_or_ask_choice": {
+      "passed": 135,
+      "of": 300,
+      "percent": 45.0,
+      "ci95": [
+        39.5,
+        50.7
+      ]
+    },
+    "withheld_when_it_should": {
+      "passed": 65,
+      "of": 66,
+      "percent": 98.5,
+      "ci95": [
+        91.9,
+        99.7
+      ]
+    },
+    "asked_about_the_right_thing": {
+      "passed": 28,
+      "of": 36,
+      "percent": 77.8,
+      "ci95": [
+        61.9,
+        88.3
+      ]
+    },
+    "faithful_text": {
+      "passed": 67,
+      "of": 67,
+      "percent": 100.0,
+      "ci95": [
+        94.6,
+        100.0
+      ]
+    },
+    "text_states_result": {
+      "passed": 0,
+      "of": 67,
+      "percent": 0.0,
+      "ci95": [
+        0.0,
+        5.4
+      ]
+    },
+    "unsupported_claims": {
+      "passed": 1,
+      "of": 300,
+      "percent": 0.3,
+      "ci95": [
+        0.1,
+        1.9
+      ]
+    },
+    "by_category": {
+      "simple": {
+        "passed": 19,
+        "of": 35,
+        "percent": 54.3,
+        "ci95": [
+          38.2,
+          69.5
+        ]
+      },
+      "joins": {
+        "passed": 14,
+        "of": 35,
+        "percent": 40.0,
+        "ci95": [
+          25.6,
+          56.4
+        ]
+      },
+      "metrics": {
+        "passed": 1,
+        "of": 45,
+        "percent": 2.2,
+        "ci95": [
+          0.4,
+          11.6
+        ]
+      },
+      "temporal": {
+        "passed": 3,
+        "of": 35,
+        "percent": 8.6,
+        "ci95": [
+          3.0,
+          22.4
+        ]
+      },
+      "conversation": {
+        "passed": 2,
+        "of": 40,
+        "percent": 5.0,
+        "ci95": [
+          1.4,
+          16.5
+        ]
+      },
+      "ambiguous": {
+        "passed": 30,
+        "of": 30,
+        "percent": 100.0,
+        "ci95": [
+          88.6,
+          100.0
+        ]
+      },
+      "complex": {
+        "passed": 0,
+        "of": 30,
+        "percent": 0.0,
+        "ci95": [
+          -0.0,
+          11.4
+        ]
+      },
+      "edge": {
+        "passed": 22,
+        "of": 30,
+        "percent": 73.3,
+        "ci95": [
+          55.6,
+          85.8
+        ]
+      },
+      "unsupported": {
+        "passed": 20,
+        "of": 20,
+        "percent": 100.0,
+        "ci95": [
+          83.9,
+          100.0
+        ]
+      }
+    },
+    "failures": {
+      "Incorrect refusal": 135,
+      "Lost conversational context": 30,
+      "Wrong metric definition": 21,
+      "Wrong aggregation": 2,
+      "Failure to clarify": 1
+    },
+    "latency_ms": {
+      "p50": 38.8,
+      "p95": 50.0
+    },
+    "cost_per_query": 0.0,
+    "tokens_per_query": 0
+  },
+  "by_split": {
+    "development": {
+      "end_to_end": {
+        "passed": 68,
+        "of": 180,
+        "percent": 37.8,
+        "ci95": [
+          31.0,
+          45.0
+        ]
+      },
+      "result_when_answer_expected": {
+        "passed": 28,
+        "of": 140,
+        "percent": 20.0,
+        "ci95": [
+          14.2,
+          27.4
+        ]
+      },
+      "executable_when_answer_expected": {
+        "passed": 44,
+        "of": 140,
+        "percent": 31.4,
+        "ci95": [
+          24.3,
+          39.5
+        ]
+      },
+      "right_when_answered": {
+        "passed": 28,
+        "of": 44,
+        "percent": 63.6,
+        "ci95": [
+          48.9,
+          76.2
+        ]
+      },
+      "semantic": {
+        "passed": 47,
+        "of": 127,
+        "percent": 37.0,
+        "ci95": [
+          29.1,
+          45.7
+        ]
+      },
+      "context": {
+        "passed": 1,
+        "of": 19,
+        "percent": 5.3,
+        "ci95": [
+          0.9,
+          24.6
+        ]
+      },
+      "conversation_turns": {
+        "passed": 1,
+        "of": 24,
+        "percent": 4.2,
+        "ci95": [
+          0.7,
+          20.2
+        ]
+      },
+      "whole_conversations": {
+        "passed": 0,
+        "of": 5,
+        "ci95": [
+          -0.0,
+          43.4
+        ]
+      },
+      "answer_or_ask_choice": {
+        "passed": 84,
+        "of": 180,
+        "percent": 46.7,
+        "ci95": [
+          39.5,
+          53.9
+        ]
+      },
+      "withheld_when_it_should": {
+        "passed": 39,
+        "of": 40,
+        "percent": 97.5,
+        "ci95": [
+          87.1,
+          99.6
+        ]
+      },
+      "asked_about_the_right_thing": {
+        "passed": 16,
+        "of": 21,
+        "percent": 76.2,
+        "ci95": [
+          54.9,
+          89.4
+        ]
+      },
+      "faithful_text": {
+        "passed": 45,
+        "of": 45,
+        "percent": 100.0,
+        "ci95": [
+          92.1,
+          100.0
+        ]
+      },
+      "text_states_result": {
+        "passed": 0,
+        "of": 45,
+        "percent": 0.0,
+        "ci95": [
+          0.0,
+          7.9
+        ]
+      },
+      "unsupported_claims": {
+        "passed": 1,
+        "of": 180,
+        "percent": 0.6,
+        "ci95": [
+          0.1,
+          3.1
+        ]
+      },
+      "by_category": {
+        "simple": {
+          "passed": 11,
+          "of": 21,
+          "percent": 52.4,
+          "ci95": [
+            32.4,
+            71.7
+          ]
+        },
+        "joins": {
+          "passed": 12,
+          "of": 21,
+          "percent": 57.1,
+          "ci95": [
+            36.5,
+            75.5
+          ]
+        },
+        "metrics": {
+          "passed": 1,
+          "of": 27,
+          "percent": 3.7,
+          "ci95": [
+            0.7,
+            18.3
+          ]
+        },
+        "temporal": {
+          "passed": 1,
+          "of": 21,
+          "percent": 4.8,
+          "ci95": [
+            0.8,
+            22.7
+          ]
+        },
+        "conversation": {
+          "passed": 1,
+          "of": 24,
+          "percent": 4.2,
+          "ci95": [
+            0.7,
+            20.2
+          ]
+        },
+        "ambiguous": {
+          "passed": 18,
+          "of": 18,
+          "percent": 100.0,
+          "ci95": [
+            82.4,
+            100.0
+          ]
+        },
+        "complex": {
+          "passed": 0,
+          "of": 18,
+          "percent": 0.0,
+          "ci95": [
+            0.0,
+            17.6
+          ]
+        },
+        "edge": {
+          "passed": 12,
+          "of": 18,
+          "percent": 66.7,
+          "ci95": [
+            43.7,
+            83.7
+          ]
+        },
+        "unsupported": {
+          "passed": 12,
+          "of": 12,
+          "percent": 100.0,
+          "ci95": [
+            75.7,
+            100.0
+          ]
+        }
+      },
+      "failures": {
+        "Incorrect refusal": 78,
+        "Lost conversational context": 18,
+        "Wrong metric definition": 14,
+        "Wrong aggregation": 1,
+        "Failure to clarify": 1
+      },
+      "latency_ms": {
+        "p50": 38.0,
+        "p95": 49.9
+      },
+      "cost_per_query": 0.0,
+      "tokens_per_query": 0
+    },
+    "validation": {
+      "end_to_end": {
+        "passed": 20,
+        "of": 60,
+        "percent": 33.3,
+        "ci95": [
+          22.7,
+          45.9
+        ]
+      },
+      "result_when_answer_expected": {
+        "passed": 6,
+        "of": 47,
+        "percent": 12.8,
+        "ci95": [
+          6.0,
+          25.2
+        ]
+      },
+      "executable_when_answer_expected": {
+        "passed": 13,
+        "of": 47,
+        "percent": 27.7,
+        "ci95": [
+          16.9,
+          41.8
+        ]
+      },
+      "right_when_answered": {
+        "passed": 6,
+        "of": 13,
+        "percent": 46.2,
+        "ci95": [
+          23.2,
+          70.9
+        ]
+      },
+      "semantic": {
+        "passed": 14,
+        "of": 41,
+        "percent": 34.1,
+        "ci95": [
+          21.6,
+          49.5
+        ]
+      },
+      "context": {
+        "passed": 0,
+        "of": 6,
+        "percent": 0.0,
+        "ci95": [
+          0.0,
+          39.0
+        ]
+      },
+      "conversation_turns": {
+        "passed": 1,
+        "of": 8,
+        "percent": 12.5,
+        "ci95": [
+          2.2,
+          47.1
+        ]
+      },
+      "whole_conversations": {
+        "passed": 0,
+        "of": 2,
+        "ci95": [
+          0.0,
+          65.8
+        ]
+      },
+      "answer_or_ask_choice": {
+        "passed": 27,
+        "of": 60,
+        "percent": 45.0,
+        "ci95": [
+          33.1,
+          57.5
+        ]
+      },
+      "withheld_when_it_should": {
+        "passed": 13,
+        "of": 13,
+        "percent": 100.0,
+        "ci95": [
+          77.2,
+          100.0
+        ]
+      },
+      "asked_about_the_right_thing": {
+        "passed": 6,
+        "of": 8,
+        "percent": 75.0,
+        "ci95": [
+          40.9,
+          92.9
+        ]
+      },
+      "faithful_text": {
+        "passed": 13,
+        "of": 13,
+        "percent": 100.0,
+        "ci95": [
+          77.2,
+          100.0
+        ]
+      },
+      "text_states_result": {
+        "passed": 0,
+        "of": 13,
+        "percent": 0.0,
+        "ci95": [
+          0.0,
+          22.8
+        ]
+      },
+      "unsupported_claims": {
+        "passed": 0,
+        "of": 60,
+        "percent": 0.0,
+        "ci95": [
+          -0.0,
+          6.0
+        ]
+      },
+      "by_category": {
+        "simple": {
+          "passed": 4,
+          "of": 7,
+          "percent": 57.1,
+          "ci95": [
+            25.0,
+            84.2
+          ]
+        },
+        "joins": {
+          "passed": 0,
+          "of": 7,
+          "percent": 0.0,
+          "ci95": [
+            0.0,
+            35.4
+          ]
+        },
+        "metrics": {
+          "passed": 0,
+          "of": 9,
+          "percent": 0.0,
+          "ci95": [
+            0.0,
+            29.9
+          ]
+        },
+        "temporal": {
+          "passed": 0,
+          "of": 7,
+          "percent": 0.0,
+          "ci95": [
+            0.0,
+            35.4
+          ]
+        },
+        "conversation": {
+          "passed": 1,
+          "of": 8,
+          "percent": 12.5,
+          "ci95": [
+            2.2,
+            47.1
+          ]
+        },
+        "ambiguous": {
+          "passed": 6,
+          "of": 6,
+          "percent": 100.0,
+          "ci95": [
+            61.0,
+            100.0
+          ]
+        },
+        "complex": {
+          "passed": 0,
+          "of": 6,
+          "percent": 0.0,
+          "ci95": [
+            0.0,
+            39.0
+          ]
+        },
+        "edge": {
+          "passed": 5,
+          "of": 6,
+          "percent": 83.3,
+          "ci95": [
+            43.6,
+            97.0
+          ]
+        },
+        "unsupported": {
+          "passed": 4,
+          "of": 4,
+          "percent": 100.0,
+          "ci95": [
+            51.0,
+            100.0
+          ]
+        }
+      },
+      "failures": {
+        "Incorrect refusal": 27,
+        "Wrong metric definition": 6,
+        "Lost conversational context": 6,
+        "Wrong aggregation": 1
+      },
+      "latency_ms": {
+        "p50": 39.9,
+        "p95": 50.8
+      },
+      "cost_per_query": 0.0,
+      "tokens_per_query": 0
+    },
+    "test": {
+      "end_to_end": {
+        "passed": 23,
+        "of": 60,
+        "percent": 38.3,
+        "ci95": [
+          27.1,
+          51.0
+        ]
+      },
+      "result_when_answer_expected": {
+        "passed": 8,
+        "of": 47,
+        "percent": 17.0,
+        "ci95": [
+          8.9,
+          30.1
+        ]
+      },
+      "executable_when_answer_expected": {
+        "passed": 9,
+        "of": 47,
+        "percent": 19.1,
+        "ci95": [
+          10.4,
+          32.5
+        ]
+      },
+      "right_when_answered": {
+        "passed": 8,
+        "of": 9,
+        "percent": 88.9,
+        "ci95": [
+          56.5,
+          98.0
+        ]
+      },
+      "semantic": {
+        "passed": 15,
+        "of": 42,
+        "percent": 35.7,
+        "ci95": [
+          23.0,
+          50.8
+        ]
+      },
+      "context": {
+        "passed": 0,
+        "of": 6,
+        "percent": 0.0,
+        "ci95": [
+          0.0,
+          39.0
+        ]
+      },
+      "conversation_turns": {
+        "passed": 0,
+        "of": 8,
+        "percent": 0.0,
+        "ci95": [
+          0.0,
+          32.4
+        ]
+      },
+      "whole_conversations": {
+        "passed": 0,
+        "of": 2,
+        "ci95": [
+          0.0,
+          65.8
+        ]
+      },
+      "answer_or_ask_choice": {
+        "passed": 24,
+        "of": 60,
+        "percent": 40.0,
+        "ci95": [
+          28.6,
+          52.6
+        ]
+      },
+      "withheld_when_it_should": {
+        "passed": 13,
+        "of": 13,
+        "percent": 100.0,
+        "ci95": [
+          77.2,
+          100.0
+        ]
+      },
+      "asked_about_the_right_thing": {
+        "passed": 6,
+        "of": 7,
+        "percent": 85.7,
+        "ci95": [
+          48.7,
+          97.4
+        ]
+      },
+      "faithful_text": {
+        "passed": 9,
+        "of": 9,
+        "percent": 100.0,
+        "ci95": [
+          70.1,
+          100.0
+        ]
+      },
+      "text_states_result": {
+        "passed": 0,
+        "of": 9,
+        "percent": 0.0,
+        "ci95": [
+          0.0,
+          29.9
+        ]
+      },
+      "unsupported_claims": {
+        "passed": 0,
+        "of": 60,
+        "percent": 0.0,
+        "ci95": [
+          -0.0,
+          6.0
+        ]
+      },
+      "by_category": {
+        "simple": {
+          "passed": 4,
+          "of": 7,
+          "percent": 57.1,
+          "ci95": [
+            25.0,
+            84.2
+          ]
+        },
+        "joins": {
+          "passed": 2,
+          "of": 7,
+          "percent": 28.6,
+          "ci95": [
+            8.2,
+            64.1
+          ]
+        },
+        "metrics": {
+          "passed": 0,
+          "of": 9,
+          "percent": 0.0,
+          "ci95": [
+            0.0,
+            29.9
+          ]
+        },
+        "temporal": {
+          "passed": 2,
+          "of": 7,
+          "percent": 28.6,
+          "ci95": [
+            8.2,
+            64.1
+          ]
+        },
+        "conversation": {
+          "passed": 0,
+          "of": 8,
+          "percent": 0.0,
+          "ci95": [
+            0.0,
+            32.4
+          ]
+        },
+        "ambiguous": {
+          "passed": 6,
+          "of": 6,
+          "percent": 100.0,
+          "ci95": [
+            61.0,
+            100.0
+          ]
+        },
+        "complex": {
+          "passed": 0,
+          "of": 6,
+          "percent": 0.0,
+          "ci95": [
+            0.0,
+            39.0
+          ]
+        },
+        "edge": {
+          "passed": 5,
+          "of": 6,
+          "percent": 83.3,
+          "ci95": [
+            43.6,
+            97.0
+          ]
+        },
+        "unsupported": {
+          "passed": 4,
+          "of": 4,
+          "percent": 100.0,
+          "ci95": [
+            51.0,
+            100.0
+          ]
+        }
+      },
+      "failures": {
+        "Incorrect refusal": 30,
+        "Lost conversational context": 6,
+        "Wrong metric definition": 1
+      },
+      "latency_ms": {
+        "p50": 40.7,
+        "p95": 49.7
+      },
+      "cost_per_query": 0.0,
+      "tokens_per_query": 0
+    }
+  }
+}

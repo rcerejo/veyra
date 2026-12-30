@@ -61,7 +61,7 @@ export interface CompositionalPlan {
 
 export interface QueryResult {
   question: string
-  plan: { intent: string; metric: string | null; dimensions: string[]; filters: Record<string, string | number | boolean>; time_range: string | null; relevant_tables: string[]; composition?: CompositionalPlan | null }
+  plan: { intent: string; metric: string | null; dimensions: string[]; filters: Record<string, string | number | boolean>; time_range: string | null; relevant_tables: string[]; composition?: CompositionalPlan | null; analysis?: unknown }
   sql: string
   columns: string[]
   rows: Record<string, unknown>[]
@@ -70,7 +70,23 @@ export interface QueryResult {
   interpretations: Interpretation[]
   labels: Record<string, string>
   filters_applied: string[]
+  answer: string | null
+  definitions: { id: string; name: string; description: string }[]
+  scope: string[]
+  conversation: Conversation | null
+  continued: boolean
 }
+
+/** The plan of an answer, sent back unchanged with a follow-up question. */
+export interface Conversation { database: string; fingerprint: string; analysis: unknown }
+
+export interface MetricContract {
+  id: string; name: string; also_called?: string[]; description?: string; kind: string; table?: string | null; column?: string | null; date?: string | null
+  only?: { table: string; column: string; keep?: 'only' | 'except'; values: (string | number | null)[] }[]
+  of?: string | null; by?: string | null; minus?: string | null; days?: number | null
+}
+export interface DimensionContract { name: string; also_called?: string[]; columns: string[] }
+export interface SegmentContract { name: string; also_called?: string[]; dimension: string; values: string[] }
 
 export interface SavedQuestion { id: string; title: string; question: string }
 export interface ImportResult { database: DatabaseInfo; notes: string[] }
@@ -81,7 +97,7 @@ export interface ContextNote { table: string; column: string | null; text: strin
 export interface TableMapping { role: string; table: string; columns: Record<string, string>; filters: RowFilter[] }
 export interface RowFilter { column: string; keep: 'only' | 'except'; values: (string | null)[] }
 export interface DashboardRole { role: string; label: string; used_for: string; status: 'found' | 'mapped' | 'missing'; suggestion: { table: string; columns: Record<string, string> } | null; fields: { name: string; label: string; required: boolean; used_for: string }[] }
-export interface DatasetContext { mappings: TableMapping[]; roles: DashboardRole[]; database: string; fingerprint: string; version: number; stale: boolean; terms: ContextTerm[]; notes: ContextNote[]; dates: { table: string; column: string }[]; date_choices: { table: string; columns: string[] }[]; database_notes: ContextNote[]; review: { table: string; column: string; reason: string }[] }
+export interface DatasetContext { mappings: TableMapping[]; roles: DashboardRole[]; database: string; fingerprint: string; version: number; stale: boolean; terms: ContextTerm[]; notes: ContextNote[]; dates: { table: string; column: string }[]; date_choices: { table: string; columns: string[] }[]; database_notes: ContextNote[]; review: { table: string; column: string; reason: string }[]; metrics: MetricContract[]; dimensions: DimensionContract[]; segments: SegmentContract[] }
 
 export interface Clarification {
   status: 'clarification_required'
@@ -90,6 +106,8 @@ export interface Clarification {
   suggestions: string[]
   interpretations: Interpretation[]
   unknown_words: string[]
+  kind: 'unclear' | 'unsupported'
+  conversation: Conversation | null
   page: string | null
 }
 

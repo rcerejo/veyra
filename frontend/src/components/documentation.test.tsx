@@ -11,7 +11,7 @@ import { documentationTemplate, mergeDocumentation, parseCsv, withNote } from '.
 const column = (name: string) => ({ name, data_type: 'TEXT', nullable: true, primary_key: false })
 const tables: SchemaTable[] = [{ name: 'sales', columns: [column('gmv'), column('seg3')], foreign_keys: [], sample_values: {} }]
 const context: DatasetContext = { database: 'uploads/shop.db', fingerprint: 'f', version: 0, stale: false, terms: [], notes: [], dates: [], mappings: [], roles: [], date_choices: [{ table: 'sales', columns: ['created_at', 'paid_at'] }],
-  database_notes: [{ table: 'sales', column: 'gmv', text: 'Turnover, "gross"' }], review: [{ table: 'sales', column: 'seg3', reason: 'Unclear.' }] }
+  database_notes: [{ table: 'sales', column: 'gmv', text: 'Turnover, "gross"' }], review: [{ table: 'sales', column: 'seg3', reason: 'Unclear.' }], metrics: [], dimensions: [], segments: [] }
 
 describe('dashboard tables', () => {
   const role: DashboardRole = { role: 'users', label: 'Users', used_for: 'Retention', status: 'missing', suggestion: { table: 'sales', columns: { user_id: 'gmv' } }, fields: [{ name: 'user_id', label: 'User ID', required: true, used_for: '' }] }

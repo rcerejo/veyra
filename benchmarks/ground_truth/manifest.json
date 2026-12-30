@@ -1,0 +1,16 @@
+{
+  "dataset": "commerce-v1",
+  "dataset_sha256": "306ea747a81408e9877baa061aac8c49ea8aac33cf85db8f0c34e5654996a1ba",
+  "contracts": "commerce-contracts-v1",
+  "as_of": "2026-07-15",
+  "cases": {
+    "development": 180,
+    "validation": 60,
+    "test": 60
+  },
+  "sha256": {
+    "nl_queries/development.jsonl": "477dda5be574be8b8dba512c039ce5c3a25625659dd56c3c05f325dd302fbf30",
+    "nl_queries/validation.jsonl": "c7bea289a0e35e665100bd4ae77832f56e91489204276f80b9e56ac7d84200ac",
+    "nl_queries/test.jsonl": "ab08dc95ca4ed55e19848f63477ae22eb25990546ebf379ea1ac2f7e1a619caa"
+  }
+}

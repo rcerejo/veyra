@@ -4,6 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.schemas.analysis import Analysis, Conversation, Definition
 from app.schemas.context import Interpretation
 
 
@@ -11,6 +12,8 @@ class QueryRequest(BaseModel):
     question: str = Field(min_length=3, max_length=1000)
     # The rows people chose to leave out of the dashboards are left out here too.
     apply_filters: bool = True
+    # From the answer before, when this question may continue it.
+    conversation: Conversation | None = None
 
 
 class ColumnRef(BaseModel):
@@ -114,6 +117,7 @@ class QueryPlan(BaseModel):
     time_range: str | None = None
     relevant_tables: list[str] = Field(default_factory=list)
     composition: CompositionalQuery | None = None
+    analysis: Analysis | None = None
 
 
 class QueryMetadata(BaseModel):
@@ -137,6 +141,16 @@ class QueryResponse(BaseModel):
     # Readable headings for the SQL column names.
     labels: dict[str, str] = Field(default_factory=dict)
     filters_applied: list[str] = Field(default_factory=list)
+    # One or two sentences made only from the rows, the definitions and the plan.
+    answer: str | None = None
+    definitions: list[Definition] = Field(default_factory=list)
+    # The period, filters and groups that were applied, in words.
+    scope: list[str] = Field(default_factory=list)
+    conversation: Conversation | None = None
+    # Made of more than one query, so its plan alone cannot be continued.
+    composite: bool = Field(default=False, exclude=True)
+    # True when this answer builds on the one before.
+    continued: bool = False
 
 
 class ClarificationResponse(BaseModel):
@@ -149,3 +163,6 @@ class ClarificationResponse(BaseModel):
     unknown_words: list[str] = Field(default_factory=list)
     # The dashboard that answers this kind of question.
     page: str | None = None
+    # unclear: a choice is needed. unsupported: this data or product cannot answer it.
+    kind: Literal['unclear', 'unsupported'] = 'unclear'
+    conversation: Conversation | None = None

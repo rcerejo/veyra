@@ -27,7 +27,8 @@ Open [the local workspace](http://127.0.0.1:5173/). In **Ask Veyra**, try “Wha
 - **React and TypeScript** provide the browser workspace. **FastAPI** serves analytics, experiments, and queries against SQLite.
 - For supported questions, the backend builds a typed query plan from the active schema. It validates the query and runs it over a read-only connection with execution limits. Ollama is optional.
 - Settings can combine [two to five SQLite databases](docs/multi-source-snapshots.md) into a static snapshot using explicit keys, with provenance for the copied tables.
-- The [evaluation suite](docs/evaluation.md) compares query results against hand-written SQL on the demo dataset. The measured cases cover specific supported patterns.
+- You define what your numbers mean, such as revenue as completed orders only. Answers use those [definitions](docs/semantic-contracts.md), show them, and take follow-up questions.
+- On 60 [held-out questions](docs/benchmark-report.md) over a synthetic shop, 55 were right, 2 were declined and 3 were wrong without warning. Check important figures against the SQL shown.
 
 - Settings turns CSV and Excel files into [one linked database](docs/importing-files.md), and replaces a database with a newer copy without losing your setup.
 
@@ -37,6 +38,8 @@ Open [the local workspace](http://127.0.0.1:5173/). In **Ask Veyra**, try “Wha
 | --- | --- |
 | [First session](docs/local-preview-guide.md) | Demo workflow, imports, and interpreting model-generated results |
 | [Asking questions](docs/asking-questions.md) | What can be asked, how words are read, and what the AI model may do |
+| [Definitions](docs/semantic-contracts.md) | What a measure means, and how a question becomes a number |
+| [Benchmark](docs/benchmark-report.md) and [audit](docs/veyra-audit.md) | How accurate answers are, what was wrong, and what still is |
 | [Architecture](docs/architecture.md) | Planning, schema discovery, query validation, and execution |
 | [Metrics](docs/metrics.md) and [experimentation](docs/experimentation.md) | Metric definitions, treatment comparisons, and sample-size planning |
 | [Development guide](docs/developing-locally.md) | Setup checks, tests, optional Ollama, troubleshooting, and research history |

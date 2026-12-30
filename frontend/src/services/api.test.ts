@@ -12,7 +12,7 @@ describe('API client', () => {
     vi.stubGlobal('fetch', fetchMock)
     await api.ask('why?')
     expect(fetchMock).toHaveBeenCalledWith('/api/query', expect.objectContaining({
-      method: 'POST', body: JSON.stringify({ question: 'why?', apply_filters: true }),
+      method: 'POST', body: JSON.stringify({ question: 'why?', apply_filters: true, conversation: null }),
     }))
   })
 

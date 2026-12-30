@@ -9,6 +9,7 @@ from sqlglot import exp
 from app.database.schema import SchemaCatalog
 from app.query_engine.naming import is_date_name, is_identifier, named_values, phrase as spoken, singular, tokens, words
 from app.query_engine.planner import MONTHS
+from app.query_engine import clock
 from app.query_engine.semantic import RELATIVE, SemanticResult, _time_window, _quote, _qualified
 from app.schemas.query import (ColumnRef, CompositionalQuery, QueryDateConstraint, QueryFilter,
     QueryGrouping, QueryJoin, QueryMeasure, QueryPlan, QueryRanking)
@@ -433,7 +434,7 @@ def parse_dates(text,catalog,base,question='',filters=()):
         raise CoverageError('This query needs multiple related date roles; specify or configure their relationship before analysis.')
     field=date_field(catalog,base,question or text,filters)
     years=re.findall(r'\b(20\d{2})\b',text)
-    year=int(years[-1]) if years else date.today().year
+    year=int(years[-1]) if years else clock.today().year
     pattern=r'\b('+'|'.join(MONTHS)+r')\s+(\d{1,2})(?!\d)\b'
     named=list(re.finditer(pattern,text))
     if named:
@@ -442,6 +443,8 @@ def parse_dates(text,catalog,base,question='',filters=()):
             raise CoverageError('More than two date boundaries need an explicit window definition.')
         before=text[:named[0].start()]
         start=None if re.search(r'\bbefore\s*$',before) else days[0].isoformat()
+        if re.search(r'\bafter\s*$',before) and not re.search(r'\b(?:on|at) or after\s*$',before):
+            start=(days[0]+timedelta(days=1)).isoformat()
         end=days[-1].isoformat() if len(days)==2 or start is None else None
         if len(days)==2 and re.search(r'\b(through|inclusive)\b',text):
             end=(days[-1]+timedelta(days=1)).isoformat()
@@ -459,11 +462,26 @@ def parse_dates(text,catalog,base,question='',filters=()):
     if len(re.findall(r'\b(?:'+'|'.join(MONTHS)+r')\b',text))>1:
         raise CoverageError('Name one month, or give both dates of the window; a second month will not be dropped.')
     if YEAR.search(text) and not re.search(r'\b(?:'+'|'.join(MONTHS)+r')\b',text) and len(set(years))==1:
-        return QueryDateConstraint(field=field,start=f'{year}-01-01',end=f'{year+1}-01-01')
+        return _bounded(text,field,f'{year}-01-01',f'{year+1}-01-01')
     window=_time_window(text)
     if window:
-        return QueryDateConstraint(field=field,start=window[0],end=window[1])
+        return _bounded(text,field,window[0],window[1])
     raise CoverageError('The requested date condition is not supported; specify a clear calendar window.')
+
+
+def _bounded(text,field,start,end):
+    """"Before March 2025" ends where March starts; "after 2024" starts where 2024 ends."""
+    word=re.search(r'\b(on or after|on or before|before|after|since|starting|until|till|through|up to)\s+(?:the\s+)?(?:'+'|'.join(MONTHS)+r'|20\d{2}|q[1-4]|last|this|yesterday|today)\b',text)
+    word=word[1] if word else None
+    if word=='before':
+        start,end=None,start
+    elif word=='after':
+        start,end=end,None
+    elif word in ('since','starting','on or after'):
+        end=None
+    elif word:
+        start=None
+    return QueryDateConstraint(field=field,start=start,end=end)
 
 
 def plan_compositional(question,catalog,today=None):
@@ -581,6 +599,11 @@ def plan_compositional(question,catalog,today=None):
                 raise CoverageError('I found multiple equally likely tables: '+', '.join(t for t in ranked if scores[t]==scores[ranked[0]])+'. Specify the entity or relationship.')
             base=ranked[0]
             measure_column=None
+        noun=words(base)[-1]
+        if measure_column and summing and not (counting or average) and singular(noun)!=noun and re.search(rf'\btotal (?:number of )?{re.escape(noun)}\b',text) and singular(noun) in tokens(measure_column) and not (tokens(measure_column)-tokens(base))&qt:
+            # "Total bills" beside a bill_amount column: how many, or how much?
+            raise CoverageError(f'"Total {noun}" could be how many {noun} there are, or their {spoken(measure_column)} added up. Say which.',
+                [re.sub(r'\btotal\b','how many',text,count=1),re.sub(rf'\btotal {re.escape(noun)}\b',f'total {spoken(measure_column)}',text,count=1)])
         plan=CompositionalQuery(entity=base)
         if counting:
             plan.measure=QueryMeasure(function='count')

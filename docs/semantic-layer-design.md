@@ -1,6 +1,6 @@
 # Semantic mapping audit and next implementation contract
 
-Status: the vocabulary part is implemented (see below). Metric definitions, mapping transforms, canonical projections and an approval workflow remain design only.
+Status: vocabulary, documentation, default dates, dashboard tables and [metric definitions](semantic-contracts.md) are implemented. Mapping transforms, canonical projections and an approval workflow remain design only.
 
 ## Implemented: workspace vocabulary
 
@@ -33,7 +33,7 @@ The dashboards calculate from fixed tables (`users`, `events`, `sessions`, `orde
 - Matches guessed from names are offered in the form but do nothing until someone saves them.
 - Saving is refused when it would give wrong numbers: a missing required column, text in place of an amount, unreadable dates, a users table with repeated IDs, or tables whose user IDs never match. Dates may be ISO text or Unix seconds or milliseconds.
 - Choices are stored, versioned and paused with the vocabulary. After a schema change, choices that point at removed columns are dropped from the review.
-- Each table can use only, or leave out, rows holding chosen values of up to five columns. Empty cells count as a value and are kept unless left out. Leaving out a person also leaves out their events, sessions, orders and assignments; IDs that are not in the users table are unaffected. Active filters are shown on every dashboard page. Ask Veyra does not apply them.
+- Each table can use only, or leave out, rows holding chosen values of up to five columns. Empty cells count as a value and are kept unless left out. Leaving out a person also leaves out their events, sessions, orders and assignments; IDs that are not in the users table are unaffected. Active filters are shown on every dashboard page, and Ask Veyra applies them too.
 - A saved choice is checked when it changes, not again when other notes are edited, so later data cannot block unrelated edits.
 - Not covered: filters by number range or date, joining several tables into one. The activation event is chosen on Product Analytics and the control group in Experimentation Lab; both are choices for that view.
 - Dates later than tomorrow are left out of dashboards with a warning, unless every date is in the future. One mistyped year would otherwise become "today".
@@ -42,7 +42,7 @@ The dashboards calculate from fixed tables (`users`, `events`, `sessions`, `orde
 
 `ActivityMetricService` declares canonical required fields in `ACTIVITY_DEFINITIONS` and checks them before calculation. Retention directly requires users.user_id/signup_date and events.user_id/event_timestamp. Funnels require the canonical events table and an explicitly supplied step list/window. Experimentation requires experiments, experiment_assignments and events, with an optional compatible sessions table. Growth and prediction also use canonical product fields. These checks are safety contracts, not a semantic mapping system.
 
-`SchemaCatalog` discovers identifiers and explicit foreign-key paths. The NL semantic planner matches lexical names (including camelCase and common abbreviations), sampled categorical values, and values on parent tables reached through declared foreign keys. Workspace vocabulary persists names, not approved business definitions. The registry stores a globally selected database, not user/workspace-scoped metadata. The Settings page uploads/selects databases; Schema Explorer displays structure and edits vocabulary. Neither approves business definitions.
+`SchemaCatalog` discovers identifiers and explicit foreign-key paths. The NL semantic planner matches lexical names (including camelCase and common abbreviations), sampled categorical values, and values on parent tables reached through declared foreign keys. Workspace vocabulary persists names; metric definitions persist meanings, without an approval step. The registry stores a globally selected database, not user/workspace-scoped metadata. The Settings page uploads/selects databases; Schema Explorer displays structure and edits vocabulary. Neither approves business definitions.
 
 ## Proposed minimal implementation
 
