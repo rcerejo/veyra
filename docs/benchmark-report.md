@@ -103,7 +103,7 @@ Each answer now says how the question was read. A separate check compares the qu
 
 **It has not yet caught a wrong answer it was not built on.** It recognises kinds of mistake it has been shown, and rarely gets in the way. When one condition, period or measure was changed on purpose in right answers to questions it was tuned on, it noticed 902 of 1,053 changes. It cannot see a wrong definition, or a subtle one such as leaving out empty days.
 
-The "Read as" line does more for a new kind of mistake, if it is read: in 4 of those 6 it plainly said something other than what was asked. That is the author's judgement, not a measurement with other people. Five are fixed, their kinds are now noticed, and they are [tests](../backend/tests/test_reading_preview.py). The sixth is open: "Revenue per order" lists every order instead of giving the average, and its reading says "for each order".
+The "Read as" line does more for a new kind of mistake, if it is read: in 4 of those 6 it plainly said something other than what was asked. That is the author's judgement, not a measurement with other people. Five are fixed, their kinds are now noticed, and they are [tests](../backend/tests/test_reading_preview.py). The sixth, "Revenue per order", listed every order. It was fixed later and now gives the average.
 
 The held-out set gave 56 of 60 on this version (55 before), with 2 of 45 answers wrong. One more right answer is within chance. The tables above are from the earlier version and have not been replaced.
 

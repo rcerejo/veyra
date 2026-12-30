@@ -195,8 +195,8 @@ def split(asked, sql):
         times = not m[1] or re.fullmatch(f'{UNIT}s?', m[1])
         if re.match(r'\s+average', asked[m.end():]):
             return None  # A monthly average is one figure.
-        if sql.has(exp.Avg) and any(stem(m[1] or '') in {stem(w) for w in words(t)} for t in sql.tables):
-            return None  # "Minutes per visit" is the average over the visits.
+        if sql.has(exp.Avg, exp.Max, exp.Min) and any(stem(m[1] or '') in {stem(w) for w in words(t)} for t in sql.tables):
+            return None  # "Minutes per visit" is the average over the visits, and "highest total per order" the highest.
         if m[0].startswith('by ') and any(value_spans(v, m[1] or '') for v in sql.values):
             return None  # "Acquired by email" names a value.
         if not (re.search(r'\bSTRFTIME\(|\bDATE\(', sql.text) if times else sql.has(exp.Group, exp.Div, exp.Order, exp.Window)):
