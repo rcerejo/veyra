@@ -23,8 +23,8 @@ jobs:
       - name: Natural-language benchmark, development and validation questions
         run: |
           python benchmarks/ground_truth/build_cases.py --check
-          python benchmarks/run_benchmark.py --split development --require 98 --show
-          python benchmarks/run_benchmark.py --split validation --require 98 --show
+          python benchmarks/run_benchmark.py --split development --require 98 --most-held 2 --show
+          python benchmarks/run_benchmark.py --split validation --require 98 --most-held 2 --show
   frontend:
     runs-on: ubuntu-latest
     steps:

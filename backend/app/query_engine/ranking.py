@@ -145,8 +145,8 @@ def _measure(measure,item,catalog,own_table,direction):
         distinct='distinct ' if re.search(r'\b(?:distinct|different|unique)\b',bare,re.I) else ''
         return 'count '+distinct+re.sub(r'\b(?:distinct|different|unique)\b','',bare,flags=re.I).strip(),None
     columns=[(t,c.name) for t in catalog.tables for c in numeric_fields(catalog,t) if tokens(c.name)&wanted]
-    if direction in ('most','fewest','least') and not (average or total) and any(tokens(t)==wanted for t in catalog.tables) and not any(tokens(c)==wanted for _,c in columns):
-        return 'count '+bare,None  # "Most orders" counts orders, even beside a column called order_total.
+    if direction in ('most','fewest','least') and not (average or total) and any(tokens(t)==tokens(' '.join(bare.casefold().split()[-size:])) for t in catalog.tables for size in (1,2)) and not any(tokens(c)==wanted for _,c in columns):
+        return 'count '+bare,None  # "Most cancelled orders" counts orders, even beside a column called order_total.
     if average or total:
         return ('average ' if average else 'total ')+bare,None
     # "Most users" counts a table. A table name that also names a number is not guessed.

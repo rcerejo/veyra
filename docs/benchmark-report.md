@@ -90,10 +90,27 @@ After the measurement, 220 more questions were written in one go, in batches: 18
 
 So 11 of 168 answers (about 7%) were wrong, in line with the held-out set. Whether an answer was wrong or only laid out differently was judged by hand. All 11 are fixed, and their kinds are now [tests](../backend/tests/test_commerce_questions.py). Checking this documentation against the app found one more: "this month vs last month" set a half-finished month against a whole one without saying so. It now says so, and "month to date vs last month" compares equal lengths. No new batch has been asked since, so the present rate is not known; the honest estimate is "a few percent".
 
+## Checking how a question was read
+
+Each answer now says how the question was read. A separate check compares the question with the SQL and, when they do not fit, asks the reader to confirm first.
+
+| Answers | Wrong ones held for checking | Right ones held (a nuisance) |
+| --- | --- | --- |
+| Development and validation | none were wrong | 1 of 185 |
+| 122 new questions, before anything was changed for them | **0 of 6** | 1 of 78 |
+| Held-out, one run on the finished code | **0 of 2** | 0 of 43 |
+| Misreadings from an earlier version, used to build the check | 13 of 17 | – |
+
+**It has not yet caught a wrong answer it was not built on.** It recognises kinds of mistake it has been shown, and rarely gets in the way. When one condition, period or measure was changed on purpose in right answers to questions it was tuned on, it noticed 902 of 1,053 changes. It cannot see a wrong definition, or a subtle one such as leaving out empty days.
+
+The "Read as" line does more for a new kind of mistake, if it is read: in 4 of those 6 it plainly said something other than what was asked. That is the author's judgement, not a measurement with other people. Five are fixed, their kinds are now noticed, and they are [tests](../backend/tests/test_reading_preview.py). The sixth is open: "Revenue per order" lists every order instead of giving the average, and its reading says "for each order".
+
+The held-out set gave 56 of 60 on this version (55 before), with 2 of 45 answers wrong. One more right answer is within chance. The tables above are from the earlier version and have not been replaced.
+
 ## How far to trust this
 
 - **Not blind.** The questions, reference SQL and product changes have the same author. Someone else's questions would probably score lower.
-- **The held-out set was run on three versions**: first at `2ed704c`, then on `c22d93e` and on the finished code. Each gave 55 of 60. Its questions and failures were never opened; only counts and failure types were. The first run is kept in [`first-held-out-look`](../benchmarks/results/first-held-out-look/).
+- **The held-out set was run on four versions**: first at `2ed704c`, then on `c22d93e` and `af1bb86`, each giving 55 of 60, and once with the reading check, giving 56. Its questions and failures were never opened; only counts and failure types were. The first run is kept in [`first-held-out-look`](../benchmarks/results/first-held-out-look/).
 - **The scorer was corrected during the work**, for example to accept equivalent layouts. Both versions were scored with the same final scorer. No question or expected answer has changed since the baseline was committed.
 - **One invented business**, with clean data. Real data is messier.
 - **60 questions is few.** The range is 82 to 96%.
@@ -115,10 +132,10 @@ So 11 of 168 answers (about 7%) were wrong, in line with the held-out set. Wheth
 python benchmarks/run_benchmark.py --split development --show
 ```
 
-CI runs the development and validation questions on every push, and fails below 98%. The held-out set is not run there. Its failures are never printed; keep it that way, and write a new set once it has been read.
+CI runs the development and validation questions on every push. It fails below 98%, or when over 2% of right answers are held back for checking. The held-out set is not run there. Its failures are never printed; keep it that way, and write a new set once it has been read.
 
 ## What should come next
 
 1. **Questions from someone else.** Have two or three analysts write 100 questions over their own data without seeing Veyra. This is the only way to learn the real rate.
-2. **Fewer silent misreadings of plain questions.** Show how the question was read before the number when a question leaves the well-tested shapes, and use the question log to see which are declined.
+2. **Fewer silent misreadings of plain questions.** The reading is now shown; the check behind it needs misreadings from real use to learn from. The question log counts the doubts and shows which questions are declined.
 3. **Approval and history for definitions**, since most of the accuracy now rests on them.

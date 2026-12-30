@@ -50,7 +50,7 @@ def period(window, after_with=False):
 def said(filter_):
     listed = ' or '.join(number(int(v) if isinstance(v, float) and v == int(v) else v) if isinstance(v, (int, float)) else name(v) for v in filter_.values)
     if filter_.operator in SIGN:
-        return f'{filter_.name.lower()} {SIGN[filter_.operator]} {listed}'
+        return f'{filter_.name.lower()} is {SIGN[filter_.operator]} {listed}'
     if filter_.operator == 'between':
         low, high = (filter_.values + [None])[:2]
         from app.schemas.analysis import Window
@@ -72,6 +72,32 @@ def scope(plan, known):
     if plan.threshold and plan.threshold.on == 'value':
         lines.append(f'{known[plan.metrics[0]].name} {periods_words((plan.threshold.operator, plan.threshold.value if plan.threshold.value % 1 else int(plan.threshold.value)))}')
     return lines
+
+
+def reading(plan, known):
+    """The whole question as it was read, in one sentence."""
+    names = ' and '.join(known[m].name if i == 0 else known[m].name.lower() for i, m in enumerate(plan.metrics))
+    text = {'share': f'Share of {names.lower()}', 'top_share': f'Share of {names.lower()} from the top {plan.rank.limit if plan.rank else ""}'.rstrip(), 'running': f'Running total of {names.lower()}',
+        'growth': f'Change in {names.lower()} from one {plan.grain or "period"} to the next', 'mean': f'Average {names.lower()} per {plan.grain}'}.get(plan.show, names)
+    by = [s.name.lower() for s in plan.splits] + ([{'weekday': 'day of the week'}.get(plan.grain, plan.grain)] if plan.grain and plan.show not in ('mean', 'growth') else [])
+    if plan.show == 'groups':
+        text = f'How many {plan.splits[0].name.lower()}s by {names.lower()}'
+    elif by and plan.show != 'top_share':
+        text += ' for each ' + ' and '.join(by)
+    parts = [lead + ' and '.join(said(f) for f in chosen) for lead, chosen in (('only where ', [f for f in plan.filters if not f.part]), ('counting those where ', [f for f in plan.filters if f.part])) if chosen]
+    parts += [f"{'counting' if r.part else 'only'} {r.label}" for r in plan.related]
+    if plan.threshold:
+        parts.append(f"{'change of' if plan.threshold.on == 'change' else 'only'} {periods_words((plan.threshold.operator, plan.threshold.value if plan.threshold.value % 1 else int(plan.threshold.value)))}")
+    if plan.rank and plan.show != 'top_share':
+        order = ('highest' if plan.rank.descending else 'lowest') if plan.rank.by == 'value' else ('largest rise' if plan.rank.descending else 'largest fall') + (' in percent' if plan.rank.by == 'percent' else '')
+        n = plan.rank.limit
+        parts.append((f'{order} first' if not n else f'only the {order}' if n == 1 else f'the {n} with the {order}') + (f' within each {plan.rank.within.lower()}' if plan.rank.within else ''))
+    spelled = lambda w: dates(w) if w.label in (None, '', dates(w)) else f'{w.label} ({dates(w)})'
+    if plan.window or not any(r.window for r in plan.related):
+        parts.append(spelled(plan.window) if plan.window else 'all dates')
+    if plan.compare:
+        parts.append(f'compared with {spelled(plan.compare)}' + (f', averaged over {plan.compare_average} periods' if plan.compare_average else ''))
+    return ', '.join([text, *parts]) + '.'
 
 
 def labels(plan, known):

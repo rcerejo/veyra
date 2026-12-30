@@ -129,6 +129,13 @@ class QueryMetadata(BaseModel):
     correction_attempts: int = 0
 
 
+class Reading(BaseModel):
+    """How the question was read, to compare with what was meant before using the figure."""
+    text: str
+    # What the question says that the query does not show. Empty for almost every answer.
+    doubts: list[str] = Field(default_factory=list)
+
+
 class QueryResponse(BaseModel):
     question: str
     plan: QueryPlan
@@ -147,6 +154,7 @@ class QueryResponse(BaseModel):
     # The period, filters and groups that were applied, in words.
     scope: list[str] = Field(default_factory=list)
     conversation: Conversation | None = None
+    reading: Reading | None = None
     # Made of more than one query, so its plan alone cannot be continued.
     composite: bool = Field(default=False, exclude=True)
     # True when this answer builds on the one before.

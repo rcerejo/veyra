@@ -71,6 +71,8 @@ export interface QueryResult {
   labels: Record<string, string>
   filters_applied: string[]
   answer: string | null
+  /** How the question was read, and what in it the query does not show. */
+  reading: { text: string; doubts: string[] } | null
   definitions: { id: string; name: string; description: string }[]
   scope: string[]
   conversation: Conversation | null

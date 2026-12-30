@@ -333,6 +333,8 @@ def percentage(text, catalog, inner):
         raise CoverageError(part.result.clarification or 'I could not count that share.')
     if a.entity != table or b.entity != table or a.measure.function != 'count':
         raise CoverageError(f'I could not count a share of {noun} that way.')
+    if (a.filters or a.existence) and (own := [d for d in a.dates if d.field.table == table]):
+        b = b.model_copy(update={'dates': own})  # Orders cancelled in 2026, out of the orders of 2026.
     sql = f'SELECT ROUND(100.0 * {value_of(a)} / NULLIF({value_of(b)}, 0), 2) AS percentage, {value_of(a)} AS matching, {value_of(b)} AS total'
     return combined(sql, [a, b], [*part.readings, ('percentage', f'out of all {phrase(table)}')], {'percentage': 'Percentage', 'matching': f'Matching {phrase(table)}', 'total': f'All {phrase(table)}'})
 

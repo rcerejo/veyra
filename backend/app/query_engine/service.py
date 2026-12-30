@@ -24,13 +24,14 @@ from app.query_engine.ranking import tie_note
 from app.query_engine.contracts import DefinitionError, Definitions
 from app.query_engine.reading import Reader, Unread, from_composition
 from app.query_engine.semantic import _date_column
-from app.query_engine.telling import labels as analysis_labels, scope as analysis_scope, tell, tell_rows
+from app.query_engine.telling import labels as analysis_labels, reading as restate, scope as analysis_scope, tell, tell_rows
 from app.query_engine import everyday
+from app.query_engine.rereading import describe, doubts
 from app.query_engine.compositional import validate_coverage, CoverageError, ref
 from app.query_engine.temporal import temporal_fields,validate_timestamp_column
 from app.query_engine.validator import UnsafeQueryError, validate_sql
 from app.schemas.analysis import Conversation, Definition
-from app.schemas.query import ClarificationResponse, Interpretation, QueryMetadata, QueryPlan, QueryRequest, QueryResponse
+from app.schemas.query import ClarificationResponse, Interpretation, QueryMetadata, QueryPlan, QueryRequest, QueryResponse, Reading
 
 logger = logging.getLogger('veyra.questions')
 
@@ -46,11 +47,30 @@ class QueryService:
         started = time.perf_counter()
         response = await self._answer(request)
         answered = isinstance(response, QueryResponse)
+        if answered:
+            try:
+                response = response.model_copy(update={'reading': self._reading(request, response)})
+            except Exception as exc:  # The answer stands without it. The screen says that it was not checked.
+                logger.error('reading_failed type=%s', type(exc).__name__)
         # Enough to see what goes unanswered and why, without the question or any data.
-        logger.info('outcome=%s route=%s definitions=%s continued=%s duration_ms=%.2f', 'answered' if answered else response.kind,
+        logger.info('outcome=%s route=%s definitions=%s continued=%s doubts=%s duration_ms=%.2f', 'answered' if answered else response.kind,
             (response.metadata.source if response.plan.analysis or response.metadata.source != 'semantic' else 'schema') if answered else '-',
-            ','.join(d.id for d in response.definitions) or '-' if answered else '-', response.continued if answered else bool(request.conversation), (time.perf_counter() - started) * 1000)
+            ','.join(d.id for d in response.definitions) or '-' if answered else '-', response.continued if answered else bool(request.conversation), len(response.reading.doubts) if answered and response.reading else '-', (time.perf_counter() - started) * 1000)
         return response
+
+    def _reading(self, request, response):
+        """The question as it was read, and whether the query that ran leaves any of it out."""
+        plan = response.plan.analysis or (response.conversation.analysis if response.scope and response.conversation else None)
+        known = Definitions(self.known.metrics.values(), self.known.dimensions, self.known.segments, plan.local if plan else ())
+        called = lambda item: [item.name, *item.also_called]
+        used = [*dict.fromkeys([*(plan.metrics if plan else []), *[d.id for d in response.definitions]])]
+        names = [n for m in used for n in [*called(known[m]), known[m].description]]
+        names += [n for d in known.dimensions if any(f'"{c.split(".", 1)[1]}"' in response.sql for c in d.columns) for n in called(d)]
+        names += [n for g in known.segments if all(f"'{v}'" in response.sql for v in g.values) for n in called(g)]
+        # A model's rewording is what has to be checked, so it does not count as an explanation.
+        said = [text for i in response.interpretations if i.source != 'model' for text in (i.phrase, i.meaning)]
+        found = doubts(request.question, response.sql, said, names, clock.today(), response.continued, [called(known[m]) for m in plan.metrics] if plan else ())
+        return Reading(text=restate(plan, known) if plan else describe(response.sql), doubts=found)
 
     async def _answer(self, request: QueryRequest) -> QueryResponse | ClarificationResponse:
         self.reword = False
@@ -118,7 +138,7 @@ class QueryService:
             return ClarificationResponse(question=request.question, message='Started fresh. The next question stands on its own.', suggestions=[])
         started = time.perf_counter()
         catalog, context = await run_in_threadpool(self._catalog)
-        known = definitions_in_force(context)
+        known = self.known = definitions_in_force(context)
         seal = {'database': context.database, 'fingerprint': context.fingerprint}
         # A plan made for another database, or for tables that have changed since, is not continued.
         previous = request.conversation if request.conversation and all(getattr(request.conversation, k) == v for k, v in seal.items()) else None
@@ -140,7 +160,7 @@ class QueryService:
         except DefinitionError as exc:
             trouble = Unread(str(exc))
         if not (reader.defined or reader.follows):
-            answer = await self._schema_answer(request, catalog, context, asked, interpretations, started) if not (plan and (plan.grain == 'weekday' or plan.show == 'mean')) else None
+            answer = await self._schema_answer(request, catalog, context, asked, interpretations, started) if not (plan and (plan.grain == 'weekday' or plan.show in ('mean', 'share'))) else None
             if isinstance(answer, QueryResponse):
                 if plan and self._other_dates(answer.plan.composition, plan):
                     answer = None  # The two readings of the period differ. The one that reads every period the same way is used.

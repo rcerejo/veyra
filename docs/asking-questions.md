@@ -19,6 +19,18 @@ Type a question in your own words. Veyra answers when it can account for every w
 
 Retention, funnels, experiments and "why did it change" open the page that calculates them.
 
+## Check how it was read
+
+Every answer starts with a line such as "Read as: Gross revenue for each region, only where segment is Enterprise, June 2026 (2026-06-01 to 2026-06-30)". Compare it with what you meant.
+
+Veyra also compares your question with the query that ran. When something you said has no part in it, the figure is held back. You see the reading and the reason, then choose **That is right, show the answer** or **Reword it**. Examples:
+
+- a word, number or period you gave is not used
+- you asked how many, and it adds up money
+- you asked for a figure by region, and it is not split
+
+This catches some misreadings, not all: see the [benchmark report](benchmark-report.md#checking-how-a-question-was-read). An answer shown without a check can still be wrong.
+
 ## Follow-up questions
 
 After an answer, ask the next one in the box below it: "only enterprise", "by region", "what about the month before?". The rest of the question stays as it was, and the answer lists every condition in force. "Start over" clears it.
