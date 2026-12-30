@@ -351,6 +351,14 @@ def per_each(text, catalog, inner):
         return None
     what = match[1]
     counted = table_named(what, catalog)
+    if not counted:
+        ends = [t for t in catalog.tables if len(words(t)) > 1 and singular(words(t)[-1]) == singular(what.lower())]
+        if len(ends) == 1:
+            if any({'quantity', 'qty', 'units'} & set(words(c.name)) for c in catalog.tables[ends[0]].columns):
+                raise CoverageError(f'"{what}" could mean rows of {phrase(ends[0])}, or the quantity in them. Say "average number of {phrase(ends[0])} per {singular(unit)}", or name the measure for the quantity.')
+            what, counted = phrase(ends[0]), ends[0]
+        elif re.search(r'\b(?:number|count) of\b|^\W*how many\b', text[:match.start(1)], re.I):
+            raise CoverageError(f'I could not find what "{what}" counts. Use the name of a table.')
     top = inner(('how many ' if counted else 'total ') + what + condition)
     whole = inner(f'how many {unit} are there')
     a, b = scalar(top), scalar(whole)

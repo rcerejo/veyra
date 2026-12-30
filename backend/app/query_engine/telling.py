@@ -5,7 +5,7 @@ is reported as a change.
 """
 from datetime import date, timedelta
 
-from app.query_engine.analysis import slug
+from app.query_engine.analysis import add_up, slug
 from app.query_engine.reading import periods_words
 
 SIGN = {'gt': 'more than', 'gte': 'at least', 'lt': 'less than', 'lte': 'at most'}
@@ -112,8 +112,9 @@ def tell(plan, known, rows, today):
         return f"{number(first['share_percent'])}% of {metric.name.lower()}{where}{narrowed}: {number(first[main], unit)} of {number(first[main + '_of_all'], unit)}, counting {part}."
     if plan.show == 'mean':
         value = 'average_' + main
-        lead = f'On average, {metric.name.lower()} was {number(first[value], unit)} per {plan.grain}{where}{narrowed}.' if len(rows) == 1 else f'Average {metric.name.lower()} per {plan.grain}, for {len(rows)} groups{where}{narrowed}.'
-        return lead + f' Each {plan.grain} with data counts once.'
+        lead = f'Average {metric.name.lower()} per {plan.grain}{where}{narrowed}: {number(first[value], unit)}.' if len(rows) == 1 else f'Average {metric.name.lower()} per {plan.grain}, for {len(rows)} groups{where}{narrowed}.'
+        whole = add_up(known, plan.metrics[0]) and plan.grain != 'weekday'
+        return lead + (f' Every {plan.grain} counts, including any with none.' if whole else f' Each {plan.grain} with data counts once.')
     if not groups:
         if all(v is None for v in first.values()):
             return f'There is no {metric.name.lower()} to report{where}{narrowed}: nothing was recorded, which is not the same as zero.' if unit != 'percent' else f'{metric.name} cannot be worked out{where}{narrowed}: there is nothing to divide by.'

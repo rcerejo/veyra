@@ -140,7 +140,10 @@ class QueryService:
         except DefinitionError as exc:
             trouble = Unread(str(exc))
         if not (reader.defined or reader.follows):
-            answer = await self._schema_answer(request, catalog, context, asked, interpretations, started) if not (plan and plan.grain == 'weekday') else None
+            answer = await self._schema_answer(request, catalog, context, asked, interpretations, started) if not (plan and (plan.grain == 'weekday' or plan.show == 'mean')) else None
+            if isinstance(answer, QueryResponse):
+                if plan and self._other_dates(answer.plan.composition, plan):
+                    answer = None  # The two readings of the period differ. The one that reads every period the same way is used.
             if isinstance(answer, QueryResponse):
                 same = from_composition(answer.plan.composition if not answer.composite else None, catalog, known)
                 follow = same or plan
@@ -207,6 +210,12 @@ class QueryService:
             explanation=' '.join(filter(None, notes)), interpretations=[*interpretations, *[Interpretation(phrase=p, meaning=m, source='built_in') for p, m in reader.readings]],
             labels={k: v for k, v in analysis_labels(plan, every).items() if k in columns}, filters_applied=applied,
             answer=tell(plan, every, rows, today), definitions=listed, scope=analysis_scope(plan, every), continued=reader.follows)
+
+    @staticmethod
+    def _other_dates(old, plan):
+        if old is None or plan.compare or plan.grain or not plan.window:
+            return False
+        return {(d.start, d.end) for d in old.dates} != {(plan.window.start, plan.window.end)}
 
     def _filtered(self, sql, catalog, wanted):
         """Tables with a saved row filter that this question leaves in force."""

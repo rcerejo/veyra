@@ -417,7 +417,11 @@ class Compiler:
             if plan.threshold:
                 where.append(f"{ranks[plan.threshold.on]} {COMPARE[plan.threshold.operator]} {plan.threshold.value:g}" if plan.threshold.value != int(plan.threshold.value) else f'{ranks[plan.threshold.on]} {COMPARE[plan.threshold.operator]} {int(plan.threshold.value)}')
             if plan.show == 'mean':
-                shown = [*labels[:-1], f'AVG({main}) AS {quote("average_" + slug(plan.metrics[0]))}']
+                mean = f'AVG({main})'
+                if plan.grain != 'weekday' and add_up(self.known, plan.metrics[0]):
+                    # A day with no orders is a day with zero orders. Days before or after all data are not.
+                    mean = f'1.0 * SUM({main}) / ({self.periods()})'
+                shown = [*labels[:-1], f'{mean} AS {quote("average_" + slug(plan.metrics[0]))}']
                 body = f"SELECT {', '.join(shown)} FROM {table}" + (f" GROUP BY {', '.join(labels[:-1])}" if labels[:-1] else '')
                 return self.done(steps, body, '')
             if plan.show == 'groups':
@@ -454,6 +458,21 @@ class Compiler:
             where_text = f" WHERE {' AND '.join(where)}" if where else ''
         tail = (f" ORDER BY {', '.join(order)}" if order else '') + (f' LIMIT {rank.limit}' if rank and rank.limit else '')
         return self.done(steps, body + where_text, tail)
+
+    def periods(self):
+        """SQL for how many days, weeks or months the question covers, within the dates that have data."""
+        ends = []
+        for place in dict.fromkeys(self.dates):
+            table, column = place.split('.', 1)
+            stamp = f'SUBSTR({quote(column)}, 1, 10)'
+            ends.append((f'(SELECT MIN({stamp}) FROM {quote(table)})', f'(SELECT MAX({stamp}) FROM {quote(table)})'))
+        first, last = (e[0] if len(e) == 1 else f"{f}({', '.join(e)})" for f, e in (('MIN', [a for a, _ in ends]), ('MAX', [b for _, b in ends])))
+        window, grain = self.plan.window, self.plan.grain
+        if window and window.start:
+            first = f"MAX({first}, '{window.start}')"
+        if window and window.end:
+            last = f"MIN({last}, '{shift(window.end, 'day', -1)}')"
+        return f'{position(grain, bucket(grain, last))} - {position(grain, bucket(grain, first))} + 1'
 
     @staticmethod
     def done(steps, body, tail):

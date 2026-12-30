@@ -443,6 +443,8 @@ def parse_dates(text,catalog,base,question='',filters=()):
             raise CoverageError('More than two date boundaries need an explicit window definition.')
         before=text[:named[0].start()]
         start=None if re.search(r'\bbefore\s*$',before) else days[0].isoformat()
+        if re.search(r'\bafter\s*$',before) and not re.search(r'\b(?:on|at) or after\s*$',before):
+            start=(days[0]+timedelta(days=1)).isoformat()
         end=days[-1].isoformat() if len(days)==2 or start is None else None
         if len(days)==2 and re.search(r'\b(through|inclusive)\b',text):
             end=(days[-1]+timedelta(days=1)).isoformat()
@@ -460,11 +462,26 @@ def parse_dates(text,catalog,base,question='',filters=()):
     if len(re.findall(r'\b(?:'+'|'.join(MONTHS)+r')\b',text))>1:
         raise CoverageError('Name one month, or give both dates of the window; a second month will not be dropped.')
     if YEAR.search(text) and not re.search(r'\b(?:'+'|'.join(MONTHS)+r')\b',text) and len(set(years))==1:
-        return QueryDateConstraint(field=field,start=f'{year}-01-01',end=f'{year+1}-01-01')
+        return _bounded(text,field,f'{year}-01-01',f'{year+1}-01-01')
     window=_time_window(text)
     if window:
-        return QueryDateConstraint(field=field,start=window[0],end=window[1])
+        return _bounded(text,field,window[0],window[1])
     raise CoverageError('The requested date condition is not supported; specify a clear calendar window.')
+
+
+def _bounded(text,field,start,end):
+    """"Before March 2025" ends where March starts; "after 2024" starts where 2024 ends."""
+    word=re.search(r'\b(on or after|on or before|before|after|since|starting|until|till|through|up to)\s+(?:the\s+)?(?:'+'|'.join(MONTHS)+r'|20\d{2}|q[1-4]|last|this|yesterday|today)\b',text)
+    word=word[1] if word else None
+    if word=='before':
+        start,end=None,start
+    elif word=='after':
+        start,end=end,None
+    elif word in ('since','starting','on or after'):
+        end=None
+    elif word:
+        start=None
+    return QueryDateConstraint(field=field,start=start,end=end)
 
 
 def plan_compositional(question,catalog,today=None):

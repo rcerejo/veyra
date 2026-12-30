@@ -110,6 +110,8 @@ def point(text, today, year=None):
     """One named period at the start of the text: (window, length, bare). None if there is none."""
     def got(match, window, bare=None):
         return window, match.end(), bare
+    if m := re.match(rf'((?:{MONTH})\.?|q[1-4]|(?:{"|".join(ORDINAL)}) quarter|h[12]|(?:first|second) half)\s+(?:of\s+|in\s+)?(last|this) year\b', text):
+        return point(f'{m[1]} {today.year - (m[2] == "last")}', today)[0], m.end(), None
     if m := re.match(rf'({YEAR})-(\d{{1,2}})-(\d{{1,2}})(?!\d)', text):
         return got(m, one_day(exact(*map(int, m.groups()))))
     if m := re.match(rf'({YEAR})-(\d{{2}})(?![\d-])', text):
@@ -156,13 +158,13 @@ def find(text, today, year=None):
             if not 1 <= number <= 3660:
                 raise PeriodError(f'"{m[0]}" is not a period. Use between 1 and 3660 days.')
             item = Found(days(step(unit, today, -number), today, f'last {number} {unit}s', *size_of(unit, number)), at, at + m.end(), relative=True, back=(unit, number))
+        elif m := re.match(rf'(?:(?:this |the )?({UNIT})[ -]to[ -]date|(y|q|m)td)\b', rest):
+            unit = m[1] or {'y': 'year', 'q': 'quarter', 'm': 'month'}[m[2]]
+            item = Found(days(first_of(unit, today), today + timedelta(days=1), f'{unit} to date'), at, at + m.end(), relative=True)
         elif m := re.match(rf'(?:the\s+)?(last|previous|prior|preceding|this|current)\s+({UNIT})\b', rest):
             back = m[1] not in ('this', 'current')
             start = step(m[2], first_of(m[2], today), -back)
             item = Found(days(start, step(m[2], start, 1), f'{"last" if back else "this"} {m[2]}', *size_of(m[2])), at, at + m.end(), relative=True, back=(m[2], 1) if back else None)
-        elif m := re.match(rf'(?:({UNIT})[ -]to[ -]date|(y|q|m)td)\b', rest):
-            unit = m[1] or {'y': 'year', 'q': 'quarter', 'm': 'month'}[m[2]]
-            item = Found(days(first_of(unit, today), today + timedelta(days=1), f'{unit} to date'), at, at + m.end(), relative=True)
         elif m := re.match(r'(?:the\s+)?week (?:of|starting|beginning)\s+(?:the\s+)?', rest):
             if (p := point(rest[m.end():], today, year)) and p[0].size == 1:
                 start = first_of('week', date.fromisoformat(p[0].start))
