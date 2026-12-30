@@ -33,6 +33,8 @@ UP = 'grew|grow|grows|growing|growth|grown|increase|increased|increases|increasi
 DOWN = 'decline|declined|declines|declining|decrease|decreased|decreases|decreasing|drop|dropped|drops|fall|fell|fallen|falling|shrank|shrink|loss|lost ground|reduction'
 HIGH, LOW = 'busiest|most|highest|biggest|largest|greatest|top|best|strongest|leading|maximum|max', 'quietest|least|lowest|smallest|fewest|bottom|worst|weakest|minimum|min'
 FAST = 'fastest|quickest|slowest'
+# "Is revenue up this month?", but not "are signed up" or "is broken down by".
+HIGHER = r'\b(?:is|are|was|were)\b[^?]*?\s(?<!broken )(?<!break )(?<!split )(?<!signed )(?<!sign )(?<!set )(?<!added )(?<!grouped )(?:up|down)\b(?=\s*(?:this|last|in|on|from|since|versus|vs|against|compared|over|year|month|week|quarter|or|\?|$))'
 OVER, UNDER = 'more than|longer than|greater than|higher than|larger than|over|above|exceeding|exceeds|exceed|exceeded|at least|no less than|no fewer than|minimum of', 'less than|shorter than|fewer than|lower than|smaller than|under|below|at most|no more than|up to|maximum of'
 NOT = r'(?:\bnot|\bexcept(?: for)?|\bexclud(?:e|ing|es)|\bwithout|\bother than|\boutside(?: of)?|\bapart from|\baside from|\bbesides|\bremov(?:e|ing)|\bleav(?:e|ing) out|\bignor(?:e|ing)|\bdrop(?:ping)?|\bnon|\bneither|\bnor)'
 GRAINS = {'daily': 'day', 'weekly': 'week', 'monthly': 'month', 'quarterly': 'quarter', 'yearly': 'year', 'annual': 'year', 'annually': 'year'}
@@ -373,7 +375,7 @@ class Reader:
             self.threshold = Threshold(on='change', operator='lt' if found[1] in ('lower', 'less', 'fewer', 'smaller') else 'gt', value=0)
         if self.beside:
             text = self.text
-        self.compares = bool(self.compare_as or self.average or re.search(rf'\b(?:compared?|comparison|versus|vs|against|relative to|than|differ\w*|changed?|contributed?|{UP}|{DOWN})\b|\bup or down\b|\bgo(?:ne)? (?:up|down)\b|\bwent (?:up|down)\b', text))
+        self.compares = bool(self.compare_as or self.average or re.search(rf'\b(?:compared?|comparison|versus|vs|against|relative to|than|differ\w*|changed?|contributed?|{UP}|{DOWN})\b|\bup or down\b|\bgo(?:ne)? (?:up|down)\b|\bwent (?:up|down)\b|{HIGHER}', text))
 
     def numbers(self):
         """ "more than 10,000", "at least 3", "5 or more" with where they stand."""
@@ -591,7 +593,7 @@ class Reader:
             self.rank_word = 'top'
         self.falls = bool(down)
         if up or down or self.compares:
-            for pattern in (rf'\b(?:{UP}|{DOWN})\b', r'\bcontribut(?:e|ed|es|ing|ion)\b', r'\b(?:up or down|(?:go|gone|went) (?:up|down))\b', r'\bdiffer\w*\b'):
+            for pattern in (*[r'\b(?:up|down)\b'] * bool(re.search(HIGHER, self.whole_text)), rf'\b(?:{UP}|{DOWN})\b', r'\bcontribut(?:e|ed|es|ing|ion)\b', r'\b(?:up or down|(?:go|gone|went) (?:up|down))\b', r'\bdiffer\w*\b'):
                 while self.grab(pattern):
                     pass
 
@@ -1363,6 +1365,8 @@ class Reader:
         settled = [self.settle(w, places) for w in found]
         if len(found) == 2:
             now, other = settled
+            if (now.label or '').endswith(' to date'):
+                self.grab(r'\bsame (?:period|days|point|time|stretch)\b')
             if found[1].back and (found[1].back[1] == 1 or found[1].back):
                 return now, *self.before(now, found[1])
             if found[0].back and not found[1].relative and found[0].start < found[1].start:
@@ -1428,6 +1432,8 @@ class Reader:
         unit, count = found.back
         size = periods.size_of(unit, count)
         try:
+            if (now.label or '').endswith(' to date') and count == 1:
+                return self.as_far(now, unit), 'fixed'
             if (now.unit, now.size) == size or now.size == 0:
                 return periods.previous(now), 'previous'
             if unit == 'year' and count == 1 and now.unit == 'month' and now.size < 12:
@@ -1435,6 +1441,16 @@ class Reader:
         except PeriodError as exc:
             raise Unread(str(exc)) from exc
         raise Unread(f'The two periods have different lengths. Compare {now.label or "it"} with a period of the same length.')
+
+    def as_far(self, now, unit):
+        """The first days of the period before, up to the day of it that this one has reached."""
+        from app.query_engine.analysis import shift
+        if unit != now.label.split()[0] and unit != 'year':
+            raise Unread(f'Compare {now.label} with the {now.label.split()[0]} before it, or with last year.')
+        measure, size = periods.size_of(unit)
+        start = shift(now.start, measure, -size)
+        end = min(shift(now.end, measure, -size), now.start)
+        return periods.days(date.fromisoformat(start), date.fromisoformat(end), periods.describe(start, end))
 
     @staticmethod
     def earlier(window):
@@ -1467,7 +1483,7 @@ class Reader:
             [f'{self.component(metrics[0]).name} this month vs last month', f'{self.component(metrics[0]).name} last quarter vs the previous quarter', f'{self.component(metrics[0]).name} by month'] if metrics[0] in self.known.metrics else [])
 
     def mentions_change(self):
-        return bool(re.search(rf'\b(?:changed?|{UP}|{DOWN})\b|\bup or down\b|\b(?:go|went|gone) (?:up|down)\b', self.whole_text))
+        return bool(re.search(rf'\b(?:changed?|{UP}|{DOWN})\b|\bup or down\b|\b(?:go|went|gone) (?:up|down)\b|{HIGHER}', self.whole_text))
 
     def per_person(self):
         """ "revenue per user by country" is a division, and what it divides by has to be defined."""

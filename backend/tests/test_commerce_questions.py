@@ -218,3 +218,25 @@ def test_words_with_two_readings_are_asked_about(shop, question):
 def test_the_same_rules_hold_for_another_business(clinic, question, sql):
     body = clinic(question)
     assert right(body, clinic.truth(sql)), (body.get('message'), body.get('sql'))
+
+
+def between(a, b):
+    return f"(SELECT SUM(order_total) FROM orders WHERE {DONE} AND order_date>='{a}' AND order_date<'{b}')"
+
+
+@pytest.mark.parametrize('question,now,before', [
+    ('Is revenue up this month?', ('2026-07-01', '2026-08-01'), ('2026-06-01', '2026-07-01')),
+    ('Revenue this quarter vs last quarter', ('2026-07-01', '2026-10-01'), ('2026-04-01', '2026-07-01')),
+    ('Revenue month to date vs last month', ('2026-07-01', '2026-07-16'), ('2026-06-01', '2026-06-16')),
+    ('Revenue month to date compared with the same period last month', ('2026-07-01', '2026-07-16'), ('2026-06-01', '2026-06-16')),
+    ('Revenue year to date vs last year', ('2026-01-01', '2026-07-16'), ('2025-01-01', '2025-07-16')),
+])
+def test_a_period_that_has_only_begun_is_not_compared_in_silence(shop, question, now, before):
+    body = shop(question)
+    assert right(body, shop.truth(f'SELECT {between(*now)},{between(*before)}')), (body.get('message'), body.get('rows'))
+    assert ('is not over' in body['answer']) == ('to date' not in question)
+
+
+@pytest.mark.parametrize('question', ['Compare revenue in May 2026 with April 2026', 'Revenue last month vs the month before'])
+def test_two_finished_periods_need_no_warning(shop, question):
+    assert 'is not over' not in shop(question)['answer']

@@ -41,6 +41,8 @@ def period(window, after_with=False):
         return f'on {label}'
     if label.startswith('last ') and label[5:6].isdigit():
         label = f'the {label}'
+    if label[:4].isdigit() and ' to ' in label:
+        return label if after_with else f'from {label}'
     plain = after_with or ' to ' in label or label.split()[0] in ('last', 'this', 'since', 'before', 'after', 'through', 'today', 'yesterday', 'year', 'month', 'quarter')
     return label if plain else f'in {label}'
 
@@ -58,9 +60,10 @@ def said(filter_):
 
 def scope(plan, known):
     """What the figures cover, one line per choice."""
-    lines = [f"Period: {plan.window.label or 'as asked'} ({dates(plan.window)})" if plan.window else 'Period: all dates']
+    spelled = lambda w: dates(w) if w.label in (None, dates(w)) else f'{w.label} ({dates(w)})'
+    lines = [f"Period: {spelled(plan.window)}" if plan.window else 'Period: all dates']
     if plan.compare:
-        lines.append(f"Compared with: {plan.compare.label or 'the period before'} ({dates(plan.compare)})" + (f', averaged over {plan.compare_average} periods' if plan.compare_average else ''))
+        lines.append(f'Compared with: {spelled(plan.compare)}' + (f', averaged over {plan.compare_average} periods' if plan.compare_average else ''))
     lines += [f"{'Share of' if f.part else 'Only'} rows where {said(f)}" for f in plan.filters]
     lines += [f"{'Share of' if r.part else 'Only'} {r.label}" for r in plan.related]
     by = [s.name.lower() for s in plan.splits] + ([{'weekday': 'day of the week'}.get(plan.grain, plan.grain)] if plan.grain else [])
@@ -87,6 +90,15 @@ def moved(change, percent, unit):
     if unit == 'percent':
         return f'{way} {number(abs(change))} percentage points'
     return f'{way} {number(abs(change), unit)}' + (f' ({number(abs(percent))}%)' if percent is not None else '')
+
+
+def unfinished(plan, today):
+    """A period that has only begun has less in it. Say so beside a comparison with a whole one."""
+    now, before = plan.window, plan.compare
+    if not (now and before and now.start and now.end and now.start <= today.isoformat() < (date.fromisoformat(now.end) - timedelta(days=1)).isoformat()) or plan.compare_average:
+        return ''
+    unit = {'this month': 'month', 'this quarter': 'quarter', 'this year': 'year'}.get(now.label)
+    return f' {period(now)[0].upper()}{period(now)[1:]} is not over, so it has fewer days to count than {period(before, True)}.' + (f' For equal lengths, ask for "{unit} to date vs last {unit}".' if unit else '')
 
 
 def tell(plan, known, rows, today):
@@ -120,7 +132,7 @@ def tell(plan, known, rows, today):
             return f'There is no {metric.name.lower()} to report{where}{narrowed}: nothing was recorded, which is not the same as zero.' if unit != 'percent' else f'{metric.name} cannot be worked out{where}{narrowed}: there is nothing to divide by.'
         if plan.compare:
             before = first[main + '_before']
-            text = f'{metric.name} was {number(first[main], unit)}{where}{narrowed}, compared with {number(before, unit)} {period(plan.compare)}: {moved(first["change"], first["change_percent"], unit)}.'
+            text = f'{metric.name} was {number(first[main], unit)}{where}{narrowed}, compared with {number(before, unit)} {period(plan.compare)}: {moved(first["change"], first["change_percent"], unit)}.' + unfinished(plan, today)
             return text
         text = f'{metric.name}{where}{narrowed}: {number(first[main], unit)}.'
         for other in plan.metrics[1:]:
@@ -136,15 +148,15 @@ def tell(plan, known, rows, today):
         if plan.rank:
             row = rows[0]
             if plan.rank.by == 'value':
-                return f'{lead} {"Highest" if plan.rank.descending else "Lowest"}: {called(row)} with {number(row[main], unit)}, from {number(row[main + "_before"], unit)}.'
-            return f"{lead} First: {called(row)}, {moved(row['change'], row['change_percent'], unit)}, to {number(row[main], unit)}."
+                return f'{lead} {"Highest" if plan.rank.descending else "Lowest"}: {called(row)} with {number(row[main], unit)}, from {number(row[main + "_before"], unit)}.' + unfinished(plan, today)
+            return f"{lead} First: {called(row)}, {moved(row['change'], row['change_percent'], unit)}, to {number(row[main], unit)}." + unfinished(plan, today)
         parts = []
         if up['change'] > 0:
             parts.append(f"largest rise: {called(up)}, {moved(up['change'], up['change_percent'], unit)}")
         if down['change'] < 0:
             parts.append(f"largest fall: {called(down)}, {moved(down['change'], down['change_percent'], unit)}")
         text = '; '.join(parts) or 'no change in any group'
-        return f'{lead} {text[0].upper()}{text[1:]}.'
+        return f'{lead} {text[0].upper()}{text[1:]}.' + unfinished(plan, today)
     value = {'share': 'share_percent', 'running': 'running_total', 'growth': 'change_percent'}.get(plan.show, main)
     shown = 'percent' if value in ('share_percent', 'change_percent') else unit
     noun = {'share': f'Share of {metric.name.lower()}', 'running': f'Running total of {metric.name.lower()}', 'growth': f'Change in {metric.name.lower()} from one {plan.grain} to the next'}.get(plan.show, metric.name)
