@@ -22,7 +22,7 @@ describe('workspace vocabulary', () => {
     expect(() => withTerm({ ...context, stale: true }, term)).toThrow('Review them')
   })
   it('shows how words were read and what was not found', () => {
-    expect(renderToStaticMarkup(<Readings items={[{ phrase: 'clients', meaning: 'the customers table', source: 'built_in' }]}/>)).toContain('common synonym')
+    expect(renderToStaticMarkup(<Readings items={[{ phrase: 'clients', meaning: 'the customers table', source: 'built_in' }]}/>)).toContain('Veyra’s reading')
     expect(renderToStaticMarkup(<Readings items={[]}/>)).toBe('')
     expect(renderToStaticMarkup(<TeachWord words={['shoppers']} tables={tables} onSaved={() => {}}/>)).toContain('“shoppers”')
   })

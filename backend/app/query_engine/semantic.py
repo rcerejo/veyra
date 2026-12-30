@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from calendar import monthrange
 from datetime import date, timedelta
 from typing import Literal
 
@@ -65,6 +66,16 @@ def _date_column(catalog: SchemaCatalog, table_name: str) -> str | None:
     return max(candidates, default=(0, None))[1]
 
 
+# Date phrases that name a window without naming a month.
+RELATIVE = r"\b(?:last|this) (?:week|month|quarter|year|\d+ (?:days?|weeks|months))\b|\b(?:today|yesterday)\b|\bq[1-4] 20\d{2}\b"
+
+
+def months_from(day: date, count: int) -> date:
+    """The same day another month, or that month's last day when it is shorter."""
+    index = day.year * 12 + day.month - 1 + count
+    return date(index // 12, index % 12 + 1, min(day.day, monthrange(index // 12, index % 12 + 1)[1]))
+
+
 def _time_window(text: str, today: date | None = None) -> tuple[str, str, str] | None:
     explicit = _month_window(text)
     if explicit:
@@ -84,6 +95,25 @@ def _time_window(text: str, today: date | None = None) -> tuple[str, str, str] |
     if "last week" in text:
         end = current - timedelta(days=current.weekday())
         return (end - timedelta(days=7)).isoformat(), end.isoformat(), "last_week"
+    if re.search(r"\b(?:today|yesterday)\b", text):
+        start = current - timedelta(days=int("yesterday" in text))
+        return start.isoformat(), (start + timedelta(days=1)).isoformat(), "yesterday" if "yesterday" in text else "today"
+    match = re.search(r"\b(last|this) (year|quarter)\b", text)
+    if match:
+        back = int(match.group(1) == "last")
+        if match.group(2) == "year":
+            return f"{current.year - back}-01-01", f"{current.year - back + 1}-01-01", match.group(0).replace(" ", "_")
+        start = months_from(current.replace(month=(current.month - 1) // 3 * 3 + 1, day=1), -3 * back)
+        return start.isoformat(), months_from(start, 3).isoformat(), match.group(0).replace(" ", "_")
+    match = re.search(r"\bq([1-4]) (20\d{2})\b", text)
+    if match:
+        start = date(int(match.group(2)), int(match.group(1)) * 3 - 2, 1)
+        return start.isoformat(), months_from(start, 3).isoformat(), match.group(0).replace(" ", "_")
+    match = re.search(r"\blast (\d{1,2}) (weeks|months)\b", text)
+    if match:
+        count = int(match.group(1))
+        start = current - timedelta(days=7 * count) if match.group(2) == "weeks" else months_from(current, -count)
+        return start.isoformat(), (current + timedelta(days=1)).isoformat(), match.group(0).replace(" ", "_")
     match = re.search(r"\blast\s+(\d{1,3})\s+days?\b", text)
     if match:
         days = min(int(match.group(1)), 366)

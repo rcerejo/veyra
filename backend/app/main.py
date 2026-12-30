@@ -11,6 +11,7 @@ from app.api.routes import router
 from app.core.config import get_settings
 from app.core.security import RequestBoundary
 from app.database.registry import DatabaseRegistry
+from app.query_engine.context import ContextError
 from app.database.sqlite import SQLiteAdapter, QueryTimeoutError
 
 settings=get_settings()
@@ -64,6 +65,11 @@ async def database_error(request,exc):
     if 'interrupted' in str(exc):
         return await too_slow(request,exc)
     return _failure(request,422,f'The database could not answer this: {exc}')
+
+
+@app.exception_handler(ContextError)
+async def context_error(request,exc):
+    return _failure(request,422,str(exc))
 
 
 @app.exception_handler(FileNotFoundError)

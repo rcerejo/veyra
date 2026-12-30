@@ -70,6 +70,8 @@ def test_identifier_styles_read_as_words():
     # Country "IN" is not the preposition, and "show us" is not the country.
     ('Count sales orders in March 2026',[[2]]),
     ('Count sales orders from IN customers',[[1]]),
+    ('Count sales orders not from US customers',[[1]]),
+    ('Count sales orders from US or IN customers',[[4]]),
     ('Show us customers',[[1,'US','gold',1],[2,'IN','basic',2],[3,'US','basic',1]]),
 ])
 def test_questions_are_grounded(shop,question,expected):
@@ -79,8 +81,6 @@ def test_questions_are_grounded(shop,question,expected):
 @pytest.mark.parametrize('question',[
     'Count sales orders from platinum customers',
     'Count sales orders by order status for vip customers',
-    'Count sales orders not from US customers',
-    'Count sales orders from US or IN customers',
     'Count customers with shipped sales orders by country',  # reverse edge changes the grain
 ])
 def test_unsupported_or_unknown_conditions_still_ask(shop,question):
@@ -107,9 +107,9 @@ def test_everyday_synonym_is_applied_and_reported(shop):
     body=shop('How many clients are there?')
     assert values(body)==[[3]]
     assert body['interpretations']==[{'phrase':'clients','meaning':'the Customer table','source':'built_in'}]
-    # A user is not necessarily a customer, so that is left to the workspace.
-    asked=shop('How many users are there?')
-    assert asked['status']=='clarification_required' and asked['unknown_words']==['users']
+    assert shop('How many users are there?')['interpretations']==[{'phrase':'users','meaning':'the Customer table','source':'built_in'}]
+    asked=shop('How many patrons are there?')
+    assert asked['status']=='clarification_required' and asked['unknown_words']==['patrons']
 
 
 def test_taught_words_answer_and_are_reported(shop):
@@ -163,9 +163,9 @@ def test_conflicting_or_malformed_saves_change_nothing(shop):
 
 def test_vocabulary_is_per_database_and_stops_when_the_schema_changes(shop):
     before=shop.path.read_bytes()
-    assert shop.teach({'phrase':'shoppers','table':'Customer'}).status_code==200
+    assert shop.teach({'phrase':'patrons','table':'Customer'}).status_code==200
     assert shop.path.read_bytes()==before
-    assert values(shop('How many shoppers are there?'))==[[3]]
+    assert values(shop('How many patrons are there?'))==[[3]]
     shop.client.post('/api/databases/activate',json={'name':'test.db'})
     assert shop.client.get('/api/context').json()['terms']==[]
     shop.client.post('/api/databases/activate',json={'name':'shop.db'})
@@ -173,9 +173,9 @@ def test_vocabulary_is_per_database_and_stops_when_the_schema_changes(shop):
         db.execute('ALTER TABLE Customer ADD COLUMN Notes TEXT')
     current=shop.client.get('/api/context').json()
     assert current['stale'] and len(current['terms'])==1
-    assert shop('How many shoppers are there?')['status']=='clarification_required'
+    assert shop('How many patrons are there?')['status']=='clarification_required'
     assert shop.teach(*current['terms']).json()['stale'] is False
-    assert values(shop('How many shoppers are there?'))==[[3]]
+    assert values(shop('How many patrons are there?'))==[[3]]
 
 
 def test_unreadable_vocabulary_is_reported_not_ignored(shop):

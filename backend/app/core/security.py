@@ -81,7 +81,7 @@ class RequestBoundary:
                 self.waiting-=1
         status=500
         consumed=0
-        body_limit=100*1024*1024 if path=='/api/databases/upload' else 1024*1024
+        body_limit=100*1024*1024 if path in ('/api/databases/upload','/api/databases/import') else 1024*1024
         async def bounded_receive():
             nonlocal consumed
             message=await receive()

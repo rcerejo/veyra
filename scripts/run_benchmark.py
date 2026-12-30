@@ -15,6 +15,7 @@ def main() -> None:
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--include-models',action='store_true')
     parser.add_argument('--output',type=Path)
+    parser.add_argument('--require-all',action='store_true',help='Fail unless Veyra answers every case correctly')
     args=parser.parse_args()
     result=asyncio.run(evaluate(get_settings(),args.include_models))
     serialized=json.dumps(result,indent=2)
@@ -26,6 +27,9 @@ def main() -> None:
     for system in result['systems']:
         print(f"{system['system']}: {system['correct']}/{system['total']} correct")
     print(result['model_baselines'])
+    veyra=next(s for s in result['systems'] if s['system']=='veyra')
+    if args.require_all and veyra['correct']!=veyra['total']:
+        raise SystemExit('Some benchmark answers are wrong')
 
 
 if __name__=='__main__':

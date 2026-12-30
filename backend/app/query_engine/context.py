@@ -19,7 +19,7 @@ from app.database.mapping import MappedAdapter,MappingError,check_mappings,descr
 from app.database.registry import DatabaseRegistry
 from app.query_engine.naming import ABBREVIATIONS,FUNCTION_WORDS,is_date_name,is_identifier,phrase,singular,tokens,words
 from app.query_engine.planner import MONTHS
-from app.schemas.context import ContextNote,ContextTerm,DatasetContext,DateChoice,Interpretation,ReviewItem
+from app.schemas.context import ContextUpdate,ContextNote,ContextTerm,DatasetContext,DateChoice,Interpretation,ReviewItem
 
 # Words the planner itself gives meaning to. Renaming one would change what a question asks.
 RESERVED=FUNCTION_WORDS|set(MONTHS)|set('''after or not then than total sum net mean avg median top bottom most least fewest highest lowest largest biggest smallest best worst
@@ -31,7 +31,7 @@ PROSE=RESERVED|set('''what which who when why how was were did does do have has 
     exist existing row record data instance amount all common popular ranked make made makes come came bring brings brought get got us'''.split())
 # Everyday names for the same kind of thing. Used only when a word is absent from the
 # schema and exactly one table answers to a sibling; the reading is always reported.
-SYNONYMS=[{'customer','client'},{'order','purchase'},{'product','item'},{'employee','staff','worker'},
+SYNONYMS=[{'customer','client','user'},{'order','purchase'},{'product','item'},{'employee','staff','worker'},
     {'company','organization','organisation','business'},{'supplier','vendor'},{'invoice','bill'}]
 _lock=threading.Lock()
 
@@ -68,6 +68,25 @@ class ContextStore:
         file,_=self._file(database)
         if file is not None:
             file.unlink(missing_ok=True)
+            file.with_suffix('.saved.json').unlink(missing_ok=True)
+
+    def carry_over(self,adapter,catalog):
+        """After a newer copy replaced a database, keep what was taught if all of it still fits."""
+        file,_=self._file(adapter.path)
+        if file is None or not file.is_file():
+            return None
+        saved=self.load(adapter.path,catalog)
+        if not saved.stale:
+            return 'Your words, descriptions and dashboard settings still apply.'
+        stored=DatasetContext.model_validate_json(file.read_text(encoding='utf-8'))
+        reason='something they describe is no longer there.'
+        if all(len(getattr(saved,k))==len(getattr(stored,k)) for k in ('notes','dates','mappings')):
+            try:
+                self.save(adapter,catalog,ContextUpdate(database=saved.database,fingerprint=saved.fingerprint,version=saved.version,**{k:getattr(saved,k) for k in ('terms','notes','dates','mappings')}))
+                return 'The tables changed, and your words, descriptions and dashboard settings still fit them.'
+            except ContextError as exc:
+                reason=str(exc)
+        return f'The tables changed, so your words, descriptions and dashboard settings are paused until you review them in Schema Explorer: {reason}'
 
     def load(self,database,catalog):
         current=fingerprint(catalog)
@@ -86,7 +105,7 @@ class ContextStore:
             saved=saved.model_copy(update={
                 'notes':[n for n in saved.notes if n.table in catalog.tables and (n.column is None or (n.table,n.column) in columns)],
                 'dates':[d for d in saved.dates if (d.table,d.column) in columns],
-                'mappings':[m for m in saved.mappings if all((m.table,c) in columns for c in m.columns.values())]})
+                'mappings':[m for m in saved.mappings if all((m.table,c) in columns for c in [*m.columns.values(),*[f.column for f in m.filters]])]})
         return saved.model_copy(update={'database':name,'stale':stale,'fingerprint':current})
 
     def save(self,adapter,catalog,update):
@@ -101,7 +120,10 @@ class ContextStore:
         check_notes(update.notes,catalog)
         check_dates(update.dates,catalog,adapter)
         try:
-            mappings=check_mappings(update.mappings,adapter) if update.mappings else []
+            # An unchanged choice was checked when it was made; new data must not block other edits.
+            before=self._reviewed(adapter,catalog)
+            same=lambda items:[m.model_dump(exclude={'formats'}) for m in items]
+            mappings=before if same(before)==same(update.mappings) else check_mappings(update.mappings,adapter)
         except MappingError as exc:
             raise ContextError(str(exc)) from exc
         with _lock:
@@ -125,10 +147,17 @@ class ContextStore:
         return saved
 
 
+    def _reviewed(self,adapter,catalog):
+        try:
+            saved=self.load(adapter.path,catalog)
+        except ContextError:
+            return []
+        return [] if saved.stale else saved.mappings
+
     def dashboard_adapter(self,adapter,catalog):
         """The connected database as the dashboards read it."""
         saved=self.load(adapter.path,catalog)
-        return MappedAdapter(adapter.path,saved.mappings) if saved.mappings and not saved.stale else adapter
+        return MappedAdapter(adapter.path,[] if saved.stale else saved.mappings)
 
     def overview(self,adapter,catalog):
         """Everything Schema Explorer shows, including which tables need a date choice."""
@@ -438,6 +467,14 @@ def suggestions(question,catalog,plans,first=()):
             corrected=re.sub(r'\b'+re.escape(word)+r'\b',close[0],corrected)
     if corrected!=question:
         options.append(corrected)
+    if re.search(r'\b(?:top|best|biggest|most valuable|leading)\b',question,re.I) and not re.search(r'\bby\b',question,re.I):
+        # "Top 5 customers" lacks only a measure, so offer the ones this data has.
+        from app.query_engine.compositional import numeric_fields
+        from app.query_engine.ranking import ADDITIVE
+        base=re.sub(r'^(?:which|what|who) (?:is|are) (?:the |our |my )?','',corrected.rstrip('?.! '),flags=re.I)
+        base=re.sub(r'\b(?:best|biggest|most valuable|leading)\b','top 10',base,flags=re.I) if not re.search(r'\btop\b',base,re.I) else base
+        options+=[f'{base} by {phrase(c.name)}' for t in catalog.tables for c in numeric_fields(catalog,t) if tokens(c.name)&ADDITIVE]
+        options+=[f'{base} by number of {phrase(t.name)}' for t in catalog.tables.values() if t.foreign_keys]
     asked=tokens(question.casefold())
     ranked=sorted(catalog.tables.values(),key=lambda t:-sum(len(tokens(n)&asked) for n in (t.name,*[c.name for c in t.columns])))
     for table in ranked[:3]:

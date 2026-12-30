@@ -37,18 +37,28 @@ def literal(value) -> str:
     return str(value) if isinstance(value, (int, float)) else "'" + str(value).replace("'", "''") + "'"
 
 
+CONTROL_NAMES = {'control', 'baseline', 'original', 'holdout', 'ctrl', 'placebo'}
+
+
+def two_groups(names: list[str], control: str | None) -> dict | None:
+    """Which stored group is the control. Never guessed for names such as A and B."""
+    if set(names) <= {'control', 'treatment'}:
+        return {n: n for n in names}
+    if len(names) != 2:
+        return None
+    chosen = [n for n in names if n == control] or [n for n in names if n.strip().casefold() in CONTROL_NAMES]
+    return {n: 'control' if n == chosen[0] else 'treatment' for n in names} if len(chosen) == 1 else None
+
+
 def unusable(assigned: list[dict], distinct_users: int) -> str | None:
     if any(r['invalid'] for r in assigned):
         return 'Some assignments have no user or no valid assignment timestamp.'
     if sum(r['assignments'] for r in assigned) != distinct_users:
         return 'Conflicting or duplicate assignments: some users are assigned more than once.'
-    others = sorted({str(r['variant']) for r in assigned} - {'control', 'treatment'})
-    if others:
-        return f'Only two-group experiments with variants named control and treatment can be analyzed. This one has: {", ".join(others[:5])}.'
     return None
 
 
-def experiments(adapter: SQLiteAdapter, expected_treatment_share: float | None = None, conversion_event: str = 'purchase', window_days: int = 7) -> list[dict]:
+def experiments(adapter: SQLiteAdapter, expected_treatment_share: float | None = None, conversion_event: str = 'purchase', window_days: int = 7, control: str | None = None) -> list[dict]:
     if not conversion_event.strip() or not 1 <= window_days <= 90:
         raise MetricSchemaError('Choose a conversion event and a window of 1–90 days')
     event_literal = "'" + conversion_event.replace("'", "''") + "'"
@@ -79,12 +89,18 @@ def experiments(adapter: SQLiteAdapter, expected_treatment_share: float | None =
     for experiment in listed:
         assigned = [r for r in rows if str(r['experiment_id']) == str(experiment['experiment_id'])]
         # One unusable experiment is explained on its own and never hides the others.
-        reason = unusable(assigned, distinct.get(str(experiment['experiment_id']), 0))
+        names = sorted({str(r['variant']) for r in assigned})
+        roles = two_groups(names, control)
+        choose = roles is None and len(names) == 2
+        reason = unusable(assigned, distinct.get(str(experiment['experiment_id']), 0)) or (None if roles is not None else
+            f'Choose which group is the control: {names[0]} or {names[1]}.' if choose else f'Only experiments with two groups can be analyzed. This one has: {", ".join(names[:5])}.')
+        experiment = {**experiment, 'group_names': {role: n for n, role in (roles or {}).items()}, 'choose_control': names if choose else []}
         if reason:
             output.append({**experiment, 'conversion_event': conversion_event, 'window_days': window_days, 'groups': {}, 'excluded_immature_users': 0,
                            'relative_lift': None, 'guardrails': [], 'warnings': [], 'assignment_balance': assignment_balance(0, 0, None),
                            'status': 'not_analyzable', 'reason': reason, 'effect': None, 'interval': None, 'p_value': None})
             continue
+        assigned = [{**r, 'variant': roles[str(r['variant'])]} for r in assigned]
         sizes = {r['variant']: r['users'] for r in assigned}
         groups = {v: {'users': 0, 'conversions': 0} for v in ('control', 'treatment')}
         for r in assigned:
@@ -99,7 +115,7 @@ def experiments(adapter: SQLiteAdapter, expected_treatment_share: float | None =
                 WHERE a.experiment_id={literal(experiment['experiment_id'])}
                 AND {mature}
                 GROUP BY a.variant, a.user_id""")
-            values = {v: [float(r['value']) for r in session_rows if r['variant'] == v] for v in ('control', 'treatment')}
+            values = {v: [float(r['value']) for r in session_rows if roles[str(r['variant'])] == v] for v in ('control', 'treatment')}
             guardrails.append({'metric': 'sessions_per_assigned_user', 'direction': 'higher_is_better', 'control_mean': sum(values['control'])/len(values['control']) if values['control'] else None, 'treatment_mean': sum(values['treatment'])/len(values['treatment']) if values['treatment'] else None, **welch(values['control'], values['treatment'])})
         balance = assignment_balance(sizes.get('control', 0), sizes.get('treatment', 0), expected_treatment_share)
         comparison = compare(c['users'], c['conversions'], t['users'], t['conversions'])

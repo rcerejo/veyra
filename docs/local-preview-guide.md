@@ -6,8 +6,8 @@ Veyra is a single-person local analytics preview, not a hosted service. Do not b
 
 1. Follow the root README quick start. Keep the launcher terminal open; Ctrl+C stops both servers.
 2. Open Ask Veyra and use one of the row-count questions discovered from the connected database. These are starting points, not promises that every schema is supported.
-3. Inspect the interpretation and generated SQL. “Read-only SQL checks passed” refers to technical validation, not a verified business answer.
-4. For your own data, open Settings. Use a consistent SQLite backup/export with any WAL changes checkpointed by the exporting application, not a copy of a busy database file alone. Keep your original backup.
+3. Read how the question was understood under the answer, and open **How this was worked out** for the SQL. The checks are technical, not a verified business answer.
+4. For your own data, open Settings. Choose CSV or Excel files (see [importing files](importing-files.md)), or a consistent SQLite backup/export with any WAL changes checkpointed by the exporting application, not a copy of a busy database file alone. Keep your original backup.
 5. Remove sensitive fields where possible. Uploads are persisted locally, not automatically deleted when you close the app. Delete uploads you no longer need from Settings; connect another database first if the one you want to delete is in use. Uploads share a 2 GB limit.
 6. Review Schema Explorer. The starter questions use actual table identifiers, not customer values. If Overview, Product Analytics, Experimentation Lab or Investigations say data is missing, choose your tables and columns once under **Dashboard data** in Schema Explorer.
 7. To combine sources, upload each one, map keys explicitly in Settings, create the static snapshot, review it and connect it. Source updates do not refresh old snapshots.

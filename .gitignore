@@ -28,3 +28,5 @@ evaluations/*.zip
 evaluations/*.receipt.json
 !datasets/.gitkeep
 
+frontend/test-results/
+frontend/playwright-report/

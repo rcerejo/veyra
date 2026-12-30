@@ -101,7 +101,7 @@ def _edge(catalog,left,right,phrase):
 
 
 def plan_relationship(text,catalog,today=None,original=None):
-    from app.query_engine.compositional import tokens,ref,CoverageError
+    from app.query_engine.compositional import numeric_fields,tokens,ref,CoverageError
     from app.query_engine.temporal import split_window,split_anchor_comparison,timestamp_role,calendar_window
     match=re.fullmatch(r'(.+?)\s+(without|with no|have no|has no|have|has|belongs? to|with)\s+(.+?)[?.!]*',text)
     if not match:
@@ -137,6 +137,10 @@ def plan_relationship(text,catalog,today=None,original=None):
         return None  # Non-relational filters remain with the existing planner.
     if not re.match(r'^(list|show|count|how many|number of)\b',outer_text):
         raise CoverageError('Specify whether to list outer entities or count those with/without related records.')
+    # "Orders over 50" compares the one number an order holds.
+    threshold=re.search(r'\s+(over|under|at least|at most|more than|less than)\s+(\d+(?:\.\d+)?)$',related_text)
+    if threshold:
+        related_text=related_text[:threshold.start()]
     unconsumed=outer_text+' '+related_text
     if re.search(r'\b(and|or|then|both|before|after|during|daily|weekly|monthly|by|per|at least|more than|best|retention|conversion|activation|churn|funnel)\b|\d|[<>=!]',unconsumed):
         raise CoverageError('This relationship request includes a compound, temporal, grouped, or metric operation not supported by this existence increment; it will not be omitted.')
@@ -156,6 +160,16 @@ def plan_relationship(text,catalog,today=None,original=None):
         outer_role=timestamp_role(catalog,outer,' '.join(sorted(role_words)))
         outer_dates=[calendar_window(outer_window,outer_role,today=today,year=inherited_year)]
         role_words-=tokens(outer_role.column)
+    outer_filters=[]
+    for column in catalog.samples.get(outer,{}):
+        matched=named_values(catalog,outer,column,outer_text,original)
+        if len(matched)==1:
+            outer_filters.append(QueryFilter(field=ref(outer,column),operator='eq',value=matched[0]))
+            role_words-=tokens(str(matched[0]).casefold())
+        elif matched:
+            raise CoverageError('Multiple category values need an explicit supported Boolean condition.')
+    if outer_filters:
+        role_words-=tokens('in from on using')
     if role_words:
         raise CoverageError('An outer-entity qualifier is unresolved. Specify its field/condition separately.')
     if inner_window or comparison_operator:
@@ -195,7 +209,16 @@ def plan_relationship(text,catalog,today=None,original=None):
                 raise CoverageError('A category value matches multiple fields; specify its column.')
             filters.append(QueryFilter(field=ref(target,column),operator='eq',value=value))
             used_values.add(str(value))
+    if threshold:
+        numbers=numeric_fields(catalog,target)
+        named=[c for c in numbers if tokens(c.name)&tokens(related_text)]
+        numbers=named if len(named)==1 else numbers
+        if len(numbers)!=1:
+            raise CoverageError(f'Say which number in {target} should be {threshold[1]} {threshold[2]}.')
+        filters.append(QueryFilter(field=ref(target,numbers[0].name),operator={'over':'gt','more than':'gt','under':'lt','less than':'lt','at least':'gte','at most':'lte'}[threshold[1]],value=float(threshold[2])))
     known=_roots(tokens(target))|tokens('a an any the record records ledger')
+    if threshold:
+        known|=_roots(tokens(numbers[0].name))
     known|=_roots(tokens(' '.join(used_values).casefold()))
     # Only consume role words from the selected constraint, never from all edges.
     known|=_roots(tokens(' '.join(a.column+' '+b.column for a,b in correlations)))
@@ -220,5 +243,5 @@ def plan_relationship(text,catalog,today=None,original=None):
         raise CoverageError('Specify the distinct key and whether to list or count participating entities.')
     exists=QueryExistence(entity=path[1],correlations=correlations,joins=joins,filters=filters,
                           negated=operator in ('without','with no','have no','has no'),dates=inner_dates,timestamps=comparisons)
-    return CompositionalQuery(entity=outer,measure=measure,existence=[exists],dates=outer_dates,
+    return CompositionalQuery(entity=outer,measure=measure,existence=[exists],filters=outer_filters,dates=outer_dates,
         requested_operations=['relationships','not_exists' if exists.negated else 'exists']+(['measure'] if measure else [])+(['distinct'] if distinct else [])+(['related_filters'] if filters else [])+(['temporal_relationship'] if outer_dates or inner_dates or comparisons else []))

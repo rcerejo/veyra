@@ -95,9 +95,7 @@ class DatabaseRegistry:
             raise DatabaseRegistryError("Database exceeds the 100 MB upload limit")
         if not content.startswith(SQLITE_HEADER):
             raise DatabaseRegistryError("The uploaded file is not a valid SQLite database")
-        used = sum(path.stat().st_size for path in self.uploads.rglob("*") if path.is_file()) if self.uploads.is_dir() else 0
-        if used + len(content) > MAX_UPLOADS_BYTES:
-            raise DatabaseRegistryError("Uploads already use the 2 GB storage limit. Delete a database you no longer need in Settings, then try again.")
+        self._check_space(len(content))
         original = Path(filename)
         suffix = original.suffix.casefold()
         if suffix not in ALLOWED_SUFFIXES:
@@ -120,6 +118,41 @@ class DatabaseRegistry:
             target.unlink(missing_ok=True)
             raise
         return target
+
+    def _check_space(self, size: int) -> None:
+        used = sum(path.stat().st_size for path in self.uploads.rglob("*") if path.is_file()) if self.uploads.is_dir() else 0
+        if used + size > MAX_UPLOADS_BYTES:
+            raise DatabaseRegistryError("Uploads already use the 2 GB storage limit. Delete a database you no longer need in Settings, then try again.")
+
+    def replace(self, name: str, content: bytes) -> Path:
+        """Put a newer copy in place of an uploaded database, keeping its name and what was taught."""
+        path = self._resolve(name, require_exists=True)
+        if not path.is_relative_to(self.uploads.resolve()):
+            raise DatabaseRegistryError("Only uploaded databases can be replaced here")
+        if len(content) > MAX_DATABASE_BYTES:
+            raise DatabaseRegistryError("Database exceeds the 100 MB upload limit")
+        self._check_space(len(content))
+        fd, temporary = tempfile.mkstemp(prefix='.replacing-', dir=self.uploads)
+        try:
+            with os.fdopen(fd, 'wb') as handle:
+                handle.write(content)
+                handle.flush()
+                os.fsync(handle.fileno())
+            self._validate_file(Path(temporary))
+            if not self._tables(path) & self._tables(Path(temporary)):
+                raise DatabaseRegistryError(f"The new file shares no table with {path.name}, so nothing was replaced. Upload it as a new database instead.")
+            for suffix in ("-wal", "-shm", "-journal"):
+                path.with_name(path.name + suffix).unlink(missing_ok=True)
+            os.replace(temporary, path)
+        finally:
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                Path(temporary + suffix).unlink(missing_ok=True)
+        return path
+
+    @staticmethod
+    def _tables(path: Path) -> set[str]:
+        with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=2)) as connection:
+            return {row[0].casefold() for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
 
     def delete(self, name: str) -> Path:
         """Delete a file Veyra itself stored. Files placed by hand and the one in use are kept."""

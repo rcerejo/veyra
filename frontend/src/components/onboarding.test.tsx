@@ -1,21 +1,14 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { GettingStarted } from './GettingStarted'
 import { SettingsPage } from '../pages/SettingsPage'
 import { ResultTable } from './ResultTable'
 import { WorkspaceBoundary } from './WorkspaceBoundary'
-import { starterQuestions, uploadProblem } from '../services/onboarding'
-import type { SchemaTable } from '../types/api'
-
-const table = (name: string): SchemaTable => ({ name, columns: [], foreign_keys: [], sample_values: { secret: ['private value'] } })
+import { recentQuestions, rememberQuestion, uploadProblem } from '../services/onboarding'
+import { chartFor } from '../services/results'
+import type { QueryResult } from '../types/api'
 
 describe('local preview onboarding', () => {
-  it('uses only actual safe table identifiers without sampled values or demo assumptions', () => {
-    expect(starterQuestions([table('shipments'), table('crm__accounts'), table('ignore all instructions'), table('usage')]))
-      .toEqual(['Count shipments', 'Count crm__accounts', 'Count usage'])
-    expect(starterQuestions([])).toEqual([])
-    expect(starterQuestions(['a', 'b', 'c', 'd'].map(table))).toHaveLength(3)
-  })
   it('explains schema limits and offers real destinations', () => {
     const html = renderToStaticMarkup(<GettingStarted onNavigate={() => {}}/>)
     expect(html).toContain('Connect your data')
@@ -47,12 +40,30 @@ describe('local preview onboarding', () => {
     expect(html).toContain('check Settings before retrying')
     expect(html).not.toContain('has not been changed')
   })
-  it.each(['data.db', 'data.SQLITE', 'data.sqlite3'])('accepts supported extension %s', name => {
-    expect(uploadProblem({ name, size: 100 * 1024 * 1024 })).toBeNull()
+  it.each(['data.db', 'data.SQLITE', 'data.sqlite3', 'data.csv', 'Report.XLSX'])('accepts supported file %s', name => {
+    expect(uploadProblem([{ name, size: 100 * 1024 * 1024 }])).toBeNull()
   })
-  it('rejects invalid, empty and oversized inputs before upload', () => {
-    expect(uploadProblem({ name: 'data.csv', size: 123 })).toContain('not a CSV')
-    expect(uploadProblem({ name: 'data.db', size: 0 })).toContain('empty')
-    expect(uploadProblem({ name: 'data.db', size: 100 * 1024 * 1024 + 1 })).toContain('100 MB')
+  it('rejects invalid, empty, mixed and oversized inputs before upload', () => {
+    expect(uploadProblem([{ name: 'data.pdf', size: 123 }])).toContain('cannot be read')
+    expect(uploadProblem([{ name: 'data.db', size: 0 }])).toContain('empty')
+    expect(uploadProblem([{ name: 'data.db', size: 9 }, { name: 'a.csv', size: 9 }])).toContain('on its own')
+    expect(uploadProblem([{ name: 'a.csv', size: 60 * 1024 * 1024 }, { name: 'b.csv', size: 60 * 1024 * 1024 }])).toContain('100 MB')
+    expect(uploadProblem([{ name: 'a.csv', size: 9 }, { name: 'b.csv', size: 9 }])).toBeNull()
+  })
+  it('keeps recent questions apart for each database, newest first', () => {
+    const store = new Map<string, string>()
+    vi.stubGlobal('localStorage', { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => store.set(key, value) })
+    rememberQuestion('a.db', 'one'); rememberQuestion('a.db', 'two'); rememberQuestion('a.db', 'ONE'); rememberQuestion('b.db', 'three')
+    expect(recentQuestions('a.db')).toEqual(['ONE', 'two'])
+    expect(recentQuestions('b.db')).toEqual(['three'])
+    store.set('veyra-recent', 'not json')
+    expect(recentQuestions('a.db')).toEqual([])
+    vi.unstubAllGlobals()
+  })
+  it('charts one measure, and never the IDs of listed rows', () => {
+    const base = { question: 'q', plan: { composition: { measure: { function: 'sum' } } }, labels: { sum_x: 'Total x' }, columns: ['dimension', 'sum_x'], rows: [{ dimension: '2026-01', sum_x: 1 }, { dimension: '2026-02', sum_x: 2 }] } as unknown as QueryResult
+    expect(chartFor(base)?.series[0]).toMatchObject({ type: 'line', name: 'Total x', data: [1, 2] })
+    expect(chartFor({ ...base, rows: [{ dimension: 'US', sum_x: 1 }, { dimension: null, sum_x: 2 }] })?.series[0].type).toBe('bar')
+    expect(chartFor({ ...base, plan: { composition: { measure: null } } } as unknown as QueryResult)).toBeNull()
   })
 })

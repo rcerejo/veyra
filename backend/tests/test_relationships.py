@@ -107,12 +107,14 @@ def test_ambiguous_or_unrepresented_conditions_stay_withheld(fixture,question):
 
 
 @pytest.mark.parametrize('mutation',[
-    lambda s:s.replace('NOT EXISTS','EXISTS'),
-    lambda s:s.replace('EXISTS','NOT EXISTS'),
-    lambda s:s.replace('"invoices"."org_id" = "organizations"."org_id"','1 = 1'),
-    lambda s:s.replace(" AND \"invoices\".\"state\" = 'paid'",''),
+    lambda s:s.replace('NOT COALESCE','COALESCE'),
+    lambda s:s.replace(' IN (',' NOT IN ('),
+    lambda s:s.replace('"organizations"."org_id" IN','1 IN'),
+    lambda s:s.replace(" WHERE \"invoices\".\"state\" = 'paid'",''),
     lambda s:s.replace("'paid'","'void'"),
-    lambda s:s.replace('"invoices"."org_id" = "organizations"."org_id"','"invoices"."org_id" = "invoices"."org_id"'),
+    lambda s:s.replace('SELECT "invoices"."org_id"','SELECT "organizations"."org_id"'),
+    lambda s:s.replace('SELECT "invoices"."org_id"','SELECT "invoices"."invoice_id"'),
+    lambda s:s.replace(', 0) ORDER',', 1) ORDER'),
 ])
 def test_existence_coverage_rejects_removed_correlations_negation_or_filters(fixture,mutation):
     _,catalog=fixture
@@ -131,7 +133,7 @@ def test_multi_hop_join_predicate_cannot_be_removed(fixture):
     sql=answer.sql
     assert sql and 'JOIN' in sql
     import re
-    changed=re.sub(r'ON .*? WHERE','ON 1 = 1 WHERE',sql)
+    changed=re.sub(r'ON .*?\), 0\)','ON 1 = 1), 0)',sql)
     assert changed!=sql
     with pytest.raises(CoverageError):
         validate_coverage(answer.plan.composition,changed)
@@ -225,3 +227,21 @@ def test_invalid_foreign_key_target_never_becomes_an_uncorrelated_query(tmp_path
     answer=plan_compositional('List parents without children',catalog)
     assert answer.sql is None
     assert 'unresolved' in answer.clarification
+
+
+def test_key_sets_agree_with_a_lookup_for_every_row():
+    """Empty keys on either side, and counts that include zero."""
+    import itertools
+    import sqlite3
+    from app.query_engine.compositional import compile_query,ref
+    from app.schemas.query import CompositionalQuery,QueryExistence
+    db=sqlite3.connect(':memory:')
+    db.executescript("""CREATE TABLE p(k,n);INSERT INTO p VALUES(1,1),(2,2),(3,3),(NULL,4),(5,5);
+        CREATE TABLE c(k,s);INSERT INTO c VALUES(1,'a'),(1,'a'),(1,'b'),(2,'a'),(NULL,'a'),(NULL,'b'),(9,'a')""")
+    checks=[(None,None,n) for n in (True,False)]+[(op,n,False) for op,n in itertools.product(('gt','gte','lt','lte','eq'),range(4))]
+    for op,n,negated in checks:
+        plan=CompositionalQuery(entity='p',existence=[QueryExistence(entity='c',correlations=[(ref('c','k'),ref('p','k'))],negated=negated,count_operator=op,count_value=n)])
+        found={r[1] for r in db.execute(compile_query(plan))}
+        count='(SELECT COUNT(*) FROM c WHERE c.k=p.k)'
+        test=f"{count} {dict(gt='>',gte='>=',lt='<',lte='<=',eq='=')[op]} {n}" if op else f"{count} {'=' if negated else '>'} 0"
+        assert found=={r[0] for r in db.execute(f'SELECT n FROM p WHERE {test}')},(op,n,negated)
