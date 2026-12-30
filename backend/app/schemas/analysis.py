@@ -19,9 +19,10 @@ class Strict(BaseModel):
 
 
 class Condition(Strict):
-    """Keep only rows that hold one of these stored values. None is an empty cell."""
+    """Keep only, or all except, the rows that hold one of these stored values. None is an empty cell."""
     table: str = Name
     column: str = Name
+    keep: Literal['only', 'except'] = 'only'
     values: list[Scalar] = Field(min_length=1, max_length=50)
 
 

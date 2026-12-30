@@ -74,8 +74,8 @@ def add_up(definitions, name):
 
 class Source:
     """One table and the joins up from it."""
-    def __init__(self, catalog, table):
-        self.catalog, self.table, self.steps = catalog, table, []
+    def __init__(self, catalog, table, filtered=()):
+        self.catalog, self.table, self.steps, self.filtered = catalog, table, [], filtered
 
     def column(self, place):
         owner = place.split('.', 1)[0]
@@ -86,6 +86,25 @@ class Source:
             if step not in self.steps:
                 self.steps.append(step)
         return field(place)
+
+    def guards(self):
+        """Conditions that drop rows belonging to something a saved row filter leaves out.
+
+        A bill of a left-out patient is left out too, whether or not the question names patients.
+        A bill that belongs to no patient stays, as on the dashboards.
+        """
+        found = []
+        for table in self.filtered:
+            if table == self.table or table not in self.catalog.tables:
+                continue
+            try:
+                path = route(self.catalog, self.table, table)
+            except DefinitionError as exc:
+                raise PlanError(f'A saved row filter is on {phrase(table)}. {exc} Turn the filter off for this question.') from exc
+            if path:
+                child, pairs, _ = path[-1]
+                found.append(f"({self.column(f'{child}.{pairs[0][0]}')} IS NULL OR {self.column(f'{table}.{pairs[0][1]}')} IS NOT NULL)")
+        return found
 
     def sql(self):
         joins = [f"LEFT JOIN {quote(parent)} ON {' AND '.join(f'{field(f'{child}.{a}')} = {field(f'{parent}.{b}')}' for a, b in pairs)}" for child, pairs, parent in self.steps]
@@ -110,12 +129,21 @@ def test(filter_, column):
 
 
 class Compiler:
-    def __init__(self, analysis, catalog, definitions, today):
-        self.plan, self.catalog, self.today = analysis, catalog, today
+    def __init__(self, analysis, catalog, definitions, today, filtered=()):
+        self.plan, self.catalog, self.today, self.filtered = analysis, catalog, today, tuple(filtered)
+        self.check()
         self.known = Definitions(definitions.metrics.values(), definitions.dimensions, definitions.segments, analysis.local)
         self.dates, self.used = [], []
         for metric in analysis.local:
             check_metric(metric, catalog)
+
+    def check(self):
+        """A plan can come back from a browser, so every name in it is looked up again."""
+        places = [p for item in [*self.plan.splits, *self.plan.filters, *[f for r in self.plan.related for f in r.filters]] for p in item.columns]
+        for place in [*places, *[f'{t}.' for r in self.plan.related for t in (r.entity, r.table)]]:
+            table, _, column = place.partition('.')
+            if table not in self.catalog.tables or column and column not in {c.name for c in self.catalog.tables[table].columns}:
+                raise PlanError(f'There is no {place.rstrip(".")} in this database.')
 
     # ---------------------------------------------------------------- one measure
 
@@ -156,7 +184,7 @@ class Compiler:
         path = route(self.catalog, condition.table, condition.entity)
         if len(keys) != 1 or not path:
             raise PlanError(f'{phrase(condition.table).capitalize()} cannot be linked to {phrase(condition.entity)}.')
-        inner = Source(self.catalog, condition.table)
+        inner = Source(self.catalog, condition.table, self.filtered)
         metric = self.known[condition.metric] if condition.metric else None
         child, pairs, _ = path[-1]
         person = inner.column(f'{child}.{pairs[0][0]}')
@@ -172,6 +200,7 @@ class Compiler:
             stamp = date_place(metric) if metric else self.date_of(condition.table)
             self.dates.append(stamp)
             where += between(inner.column(stamp), condition.window)
+        where += inner.guards()
         having, negated = '', condition.negated
         if condition.operator:
             sign, count = {'eq': '='}.get(condition.operator) or COMPARE[condition.operator], condition.count
@@ -200,11 +229,12 @@ class Compiler:
         metric, table = self.home(metric, places)
         if metric.id not in self.used:
             self.used.append(metric.id)
-        source = Source(self.catalog, table)
+        source = Source(self.catalog, table, self.filtered)
         groups = self.splits(source)
         where = [test(as_filter(r), source.column(f'{r.table}.{r.column}')) for r in metric.only]
         where += [test(f, source.column(reach(self.catalog, table, f.columns))) for f in filters]
         where += [self.related(source, r) for r in related]
+        where += source.guards()
         if window or plan.grain:
             stamp = date_place(metric) or self.date_of(metric.table)
             self.dates.append(stamp)
@@ -234,19 +264,21 @@ class Compiler:
         if metric.kind == 'first' or metric.start == 'first':
             if path is None:
                 raise PlanError(f'{metric.name}: {metric.table}.{metric.column} is not a link to one table.')
-            source = Source(self.catalog, path[1])
+            source = Source(self.catalog, path[1], self.filtered)
             person, started = quote('firsts') + '."person"', quote('firsts') + '."started"'
             keep = [f'{field(f"{metric.table}.{metric.column}")} IS NOT NULL', *[test(as_filter(r), field(f'{r.table}.{r.column}')) for r in metric.only]]
             first = f"(SELECT {field(f'{metric.table}.{metric.column}')} AS person, MIN({field(date_place(metric))}) AS started FROM {quote(metric.table)} WHERE {' AND '.join(keep)} GROUP BY 1) AS firsts"
         else:
-            source = Source(self.catalog, metric.start.split('.')[0])
+            source = Source(self.catalog, metric.start.split('.')[0], self.filtered)
             person, started, first = source.column(f'{source.table}.{path[0][0][1]}'), source.column(metric.start), None
             self.dates.append(metric.start)
         for name, columns in places:
             if reach(self.catalog, source.table, columns) is None:
                 raise PlanError(f'{metric.name} cannot be split or filtered by {name.lower()}: it describes {phrase(source.table)}, and one of them is not linked to one {name.lower()}.')
         groups = self.splits(source)
-        where = [test(f, source.column(reach(self.catalog, source.table, f.columns))) for f in filters] + [self.related(source, r) for r in related] + between(started, window)
+        where = [test(f, source.column(reach(self.catalog, source.table, f.columns))) for f in filters] + [self.related(source, r) for r in related] + between(started, window) + source.guards()
+        if first and source.table in self.filtered:
+            where.append(f"{source.column(f'{source.table}.{path[0][0][1]}')} IS NOT NULL")
         if self.plan.grain:
             groups.append((self.plan.grain, bucket(self.plan.grain, started)))
         value = 'COUNT(*)'
@@ -331,10 +363,10 @@ class Compiler:
         table = plan.splits[0].columns[0].split('.')[0]
         if len(plan.splits[0].columns) != 1 or key(plan.splits[0].name) != key(table) or any(r.entity != table for r in plan.related):
             return None
-        source = Source(self.catalog, table)
-        where = [test(f, source.column(reach(self.catalog, table, f.columns))) for f in plan.filters if reach(self.catalog, table, f.columns)]
+        source = Source(self.catalog, table, self.filtered)
+        where = source.guards() + [test(f, source.column(reach(self.catalog, table, f.columns))) for f in plan.filters if reach(self.catalog, table, f.columns)]
         where += [self.related(source, r) for r in plan.related]
-        ranked = Compiler(plan.model_copy(update={'rank': None}), self.catalog, self.known, self.today).sql()
+        ranked = Compiler(plan.model_copy(update={'rank': None}), self.catalog, self.known, self.today, self.filtered).sql()
         return f"SELECT (SELECT COUNT(*) {source.sql()}{' WHERE ' + ' AND '.join(where) if where else ''}) - (SELECT COUNT(*) FROM ({ranked}) WHERE {quote(slug(plan.splits[0].name))} IS NOT NULL) AS missing"
 
     def finish(self, steps, body, groups, simple):
@@ -430,13 +462,13 @@ class Compiler:
 
 def as_filter(rule):
     from app.schemas.analysis import Filter
-    return Filter(name=rule.column, columns=[f'{rule.table}.{rule.column}'], values=rule.values)
+    return Filter(name=rule.column, columns=[f'{rule.table}.{rule.column}'], operator='in' if rule.keep == 'only' else 'not_in', values=rule.values)
 
 
-def compile_analysis(analysis, catalog, definitions, today):
+def compile_analysis(analysis, catalog, definitions, today, filtered=()):
     """(sql, definitions used, date columns read). Raises PlanError when the data cannot answer."""
-    compiler = Compiler(analysis, catalog, definitions, today)
     try:
+        compiler = Compiler(analysis, catalog, definitions, today, filtered)
         sql = compiler.sql()
     except PlanError:
         raise

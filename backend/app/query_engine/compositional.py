@@ -582,6 +582,11 @@ def plan_compositional(question,catalog,today=None):
                 raise CoverageError('I found multiple equally likely tables: '+', '.join(t for t in ranked if scores[t]==scores[ranked[0]])+'. Specify the entity or relationship.')
             base=ranked[0]
             measure_column=None
+        noun=words(base)[-1]
+        if measure_column and summing and not (counting or average) and singular(noun)!=noun and re.search(rf'\btotal (?:number of )?{re.escape(noun)}\b',text) and singular(noun) in tokens(measure_column) and not (tokens(measure_column)-tokens(base))&qt:
+            # "Total bills" beside a bill_amount column: how many, or how much?
+            raise CoverageError(f'"Total {noun}" could be how many {noun} there are, or their {spoken(measure_column)} added up. Say which.',
+                [re.sub(r'\btotal\b','how many',text,count=1),re.sub(rf'\btotal {re.escape(noun)}\b',f'total {spoken(measure_column)}',text,count=1)])
         plan=CompositionalQuery(entity=base)
         if counting:
             plan.measure=QueryMeasure(function='count')

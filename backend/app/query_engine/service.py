@@ -4,6 +4,8 @@ import time
 import sqlite3
 import re
 from datetime import datetime
+import sqlglot
+from sqlglot import exp
 from starlette.concurrency import run_in_threadpool
 
 from app.ai.ollama import ModelReplyError, OllamaClient
@@ -99,15 +101,23 @@ class QueryService:
         """Answer from the workspace's definitions and the conversation, or else from the plain schema."""
         if re.match(r'^\W*(?:please\s+|can you\s+)?(delete|update|insert|alter|truncate|attach|detach|pragma|vacuum|create table|drop (?:table|database|index|view)|drop)\b(?!\s+(?:the |that )?[\w ]*\b(?:filter|condition|restriction|limit)s?\b)',request.question,re.IGNORECASE):
             return ClarificationResponse(question=request.question,message='VEYRA supports read-only analysis. Data modification requests cannot be executed.',suggestions=[],kind='unsupported',conversation=request.conversation)
+        if re.fullmatch(r'\W*(?:start(?:ing)? over|start (?:again|fresh)|reset|new (?:question|topic)|clear|forget (?:that|it|everything))\W*', request.question, re.IGNORECASE):
+            return ClarificationResponse(question=request.question, message='Started fresh. The next question stands on its own.', suggestions=[])
         started = time.perf_counter()
         catalog, context = await run_in_threadpool(self._catalog)
         known = definitions_in_force(context)
         seal = {'database': context.database, 'fingerprint': context.fingerprint}
         # A plan made for another database, or for tables that have changed since, is not continued.
         previous = request.conversation if request.conversation and all(getattr(request.conversation, k) == v for k, v in seal.items()) else None
+        if previous:
+            try:
+                compile_analysis(previous.analysis, catalog, known, clock.today())
+            except PlanError:
+                previous = None  # A definition it used was changed since, or it was not made here.
         defined = await run_in_threadpool(Reader(request.question, catalog, known, clock.today()).find_metrics_only)
         # Everything below plans the question in the database's own words.
         asked, interpretations = interpret(request.question, catalog, context, defined)
+        asked = re.sub(r'(?<![\d.])(\s?)%(?!\w)', r'\1percent', asked)
         reader = Reader(asked, catalog, known, clock.today(), previous.analysis if previous else None, lambda place, bare: self._years_of(place, bare))
         plan = trouble = None
         try:
@@ -124,7 +134,7 @@ class QueryService:
                 keep = Conversation(**seal, analysis=follow) if follow else None
                 return answer.model_copy(update={'conversation': keep, 'answer': tell_rows(answer.columns, answer.rows, answer.labels),
                     'scope': analysis_scope(same, Definitions(known.metrics.values(), known.dimensions, known.segments, same.local)) if same else []})
-            if answer is not None and plan is None:
+            if answer is not None and plan is None and not (trouble and (trouble.options or previous)):
                 return answer.model_copy(update={'conversation': request.conversation})
         if plan is not None:
             try:
@@ -145,6 +155,8 @@ class QueryService:
         """Run one checked plan and describe what came back."""
         today = clock.today()
         sql, used, dated = compile_analysis(plan, catalog, known, today)
+        if filtered := self._filtered(sql, catalog, request.apply_filters):
+            sql, used, dated = compile_analysis(plan, catalog, known, today, filtered)
         for place in dated:
             validate_timestamp_column(self.adapter, ref(*place.split('.', 1)))
         validated = validate_sql(sql, catalog)
@@ -162,11 +174,11 @@ class QueryService:
             notes.append(self._span(validated, catalog))
         if plan.rank and plan.rank.limit and not plan.rank.within and plan.show != 'top_share' and len(rows) == plan.rank.limit:
             wider = plan.model_copy(update={'rank': plan.rank.model_copy(update={'limit': plan.rank.limit + 1})})
-            more = self.adapter.execute_readonly(self._scope(validate_sql(compile_analysis(wider, catalog, known, today)[0], catalog), catalog, request.apply_filters)[0], plan.rank.limit + 1, self.settings.query_timeout_seconds)[1]
+            more = self.adapter.execute_readonly(self._scope(validate_sql(compile_analysis(wider, catalog, known, today, filtered)[0], catalog), catalog, request.apply_filters)[0], plan.rank.limit + 1, self.settings.query_timeout_seconds)[1]
             by = {'change': 'change', 'percent': 'change_percent'}.get(plan.rank.by, 'share_percent' if plan.show == 'share' else slug(plan.metrics[0]))
             if len(more) > len(rows) and more[-1][by] == rows[-1][by]:
                 notes.append('There is a tie at the cut-off, so others have the same figure as the last row shown.')
-        if missing := Compiler(plan, catalog, known, today).without_any():
+        if missing := Compiler(plan, catalog, known, today, filtered).without_any():
             count = self.adapter.execute_readonly(self._scope(validate_sql(missing, catalog), catalog, request.apply_filters)[0], 1, self.settings.query_timeout_seconds)[1][0]['missing']
             if count and count > 0:
                 notes.append(f"{count} more in {phrase(plan.splits[0].columns[0].split('.')[0])} had nothing at all, so {'it is' if count == 1 else 'they are'} not ranked.")
@@ -182,6 +194,18 @@ class QueryService:
             explanation=' '.join(filter(None, notes)), interpretations=[*interpretations, *[Interpretation(phrase=p, meaning=m, source='built_in') for p, m in reader.readings]],
             labels={k: v for k, v in analysis_labels(plan, every).items() if k in columns}, filters_applied=applied,
             answer=tell(plan, every, rows, today), definitions=listed, scope=analysis_scope(plan, every), continued=reader.follows)
+
+    def _filtered(self, sql, catalog, wanted):
+        """Tables with a saved row filter that this question leaves in force."""
+        try:
+            saved = self.context.load(self.adapter.path, catalog)
+        except ContextError:
+            return []
+        if not wanted or saved.stale:
+            return []
+        named = {c.name.casefold() for c in sqlglot.parse_one(sql, read='sqlite').find_all(exp.Column)}
+        tables = [m.table for m in saved.mappings]
+        return [m.table for m in saved.mappings if tables.count(m.table) == 1 and any(f.column.casefold() not in named for f in m.filters)]
 
     def _years_of(self, place, bare):
         """The years whose data holds a month, quarter or day that was named without one."""

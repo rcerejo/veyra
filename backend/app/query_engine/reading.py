@@ -18,10 +18,10 @@ AUXILIARY = set('was were is are be been being have has had having did do does w
 FILLER = AUXILIARY | set('''what how much many i we us you my me please can could show give tell list find get see want need know display present look
     in on at of for from to by per with within during over across through via and or as so there their its it all total overall sum number count amount value values figure figures
     whole combined each every generate generated make made earn earned experience experienced saw seen appear appears appeared bring brought came come coming comes sell sold achieve achieved reach reached
-    acquired located based living customer's company business report analysis data breakdown broken down split trend up go went gone going any ever just gets got then than ok okay hey hi
+    acquired located based living customer's company business report analysis data breakdown broken down split trend up go went gone going any ever just gets got then than ok okay hey hi still something anything money cash dollars pounds euros exactly
     compared compare comparison versus vs against relative change changed changes result results look looks like both between issued s i'd id'''.split())
 FOLLOWING = FILLER | set('''break that those them these this same now actually instead again also too only just use using switch what about let let's lets one ones thing filter filters
-    make keep but and or then if rather view further does would turn into set put add include including back more detail'''.split())
+    make keep but and or then if rather view further does would turn into set put add include including back more detail out back sort order sorted ordered ascending descending'''.split())
 RESET = r'\b(?:start(?:ing)? over|start again|new question|new topic|different question|forget (?:that|it|all that|everything)|reset|clear (?:that|everything))\b'
 FOLLOWS = (r'^\W*(?:and|but|or|then|so|ok|okay|now|only|just|with|without|except|excluding|exclude|remove|drop|add|include|use|switch|make|by|per|compare|break|split|actually|instead|what about|how about|same|also|for|in|not|no|sort|order|rank|which (?:one|of))\b'
            r'|\b(?:now|also|actually|instead|again|same|further|what about|how about|what if)\b|\b(?:it|them|those|these|this|that)\b(?=\s*(?:$|[?.!,]|by|for|with|to|in|against|results?|numbers?|figures?|down|into|as|over|per|compare|look|change))|\b(?:break|split|compare|show|do|make|sort|was|is|were|are|does|did|of)\s+(?:it|that|them|those|these|this)\b')
@@ -30,14 +30,18 @@ FUTURE = r'\b(?:will|forecast\w*|predict\w*|project(?:ed|ion|ions)|going to|expe
 ADVICE = r'\bshould (?:we|i)\b|\brecommend\w*\b|\bwhat (?:can|could) (?:we|i) do\b|\bhow (?:can|could|do) (?:we|i) (?:improve|increase|reduce|grow|fix|boost)\b'
 UP = 'grew|grow|grows|growing|growth|grown|increase|increased|increases|increasing|gain|gained|gains|rise|rose|risen|rising|improve|improved|improvement'
 DOWN = 'decline|declined|declines|declining|decrease|decreased|decreases|decreasing|drop|dropped|drops|fall|fell|fallen|falling|shrank|shrink|loss|lost ground|reduction'
-HIGH, LOW = 'most|highest|biggest|largest|greatest|top|best|strongest|leading|maximum|max', 'least|lowest|smallest|fewest|bottom|worst|weakest|minimum|min'
+HIGH, LOW = 'busiest|most|highest|biggest|largest|greatest|top|best|strongest|leading|maximum|max', 'quietest|least|lowest|smallest|fewest|bottom|worst|weakest|minimum|min'
 FAST = 'fastest|quickest|slowest'
 OVER, UNDER = 'more than|greater than|higher than|larger than|over|above|exceeding|exceeds|exceed|exceeded|at least|no less than|no fewer than|minimum of', 'less than|fewer than|lower than|smaller than|under|below|at most|no more than|up to|maximum of'
 NOT = r'(?:\bnot|\bexcept(?: for)?|\bexclud(?:e|ing|es)|\bwithout|\bother than|\boutside(?: of)?|\bapart from|\baside from|\bbesides|\bremov(?:e|ing)|\bleav(?:e|ing) out|\bignor(?:e|ing)|\bdrop(?:ping)?|\bnon)'
 GRAINS = {'daily': 'day', 'weekly': 'week', 'monthly': 'month', 'quarterly': 'quarter', 'yearly': 'year', 'annual': 'year', 'annually': 'year'}
 SIGNED = r"\b(?:signed[ -]?up|sign(?:s|ing)?[ -]?up|joined|registered|enrolled)\b"
 BOUGHT = r'\b(?:bought|buy|purchased|purchase|ordered)\b(?:\s+(?:something|anything))?'
-PLACED = r'\b(?:placed|place|received|receive|issued|processed|recorded|logged|happened|occurred|did|get|got|took place|submitted|given|paid out|for|items?)\b'
+# Someone doing something is not the date they were added to the database.
+ACTIVITY = r'\b(?:see|saw|seen|came|come|comes|coming|visit(?:ed|ing)?|return(?:ed|ing)?|show(?:ed)? up|serve[ds]?|treat(?:ed)?|bought|buy|purchased?|order(?:ed)?|spen[dt]|used?|active|appear(?:ed)?|had|paid|pay)\b'
+# "Orders placed in 2025", "visits that took place in May": the date belongs to the thing just named.
+DATED = r"(?:(?:that|which|who|we|were|was|are|had|have|been|being|got)\s+)*(\w+(?:ed|en)|took place|made|sent|paid|dated|sold|bought|came in|going out|went out)?\s*(?:back\s+)?(?:in|on|during|from|within|of|for|over|between|since|before|after)?(?:\s+the)?"
+PLACED = r'\b(?:placed|place|received|receive|issued|raised|opened|filed|submitted|created|processed|recorded|logged|happened|occurred|did|get|got|took place|submitted|given|paid out|for|items?)\b'
 
 
 class Unread(Exception):
@@ -153,6 +157,14 @@ class Reader:
                 names.append((phrase(table.name), Split(name=' '.join(k).capitalize(), columns=[f'{table.name}.{label[0] if len(label) == 1 else keys[0]}'])))
         return names
 
+    def table_names(self):
+        """Every table by its name, and by its last word when only one table ends in it."""
+        whole = {key(t): t for t in self.catalog.tables}
+        ends = {}
+        for t in self.catalog.tables:
+            ends.setdefault(key(t)[-1:], []).append(t)
+        return [(phrase(t), t) for t in self.catalog.tables] + [(phrase(t).split()[-1], t) for k, (t, *more) in ends.items() if not more and k not in whole and len(key(t)) > 1]
+
     def owner_of(self, split):
         """The table a split lists things of, such as customers for "by customer"."""
         table = split.columns[0].split('.')[0]
@@ -170,7 +182,9 @@ class Reader:
                     bound = self.catalog.bindings.get(str(value).casefold())
                     if bound and bound != (table, column):
                         continue
-                    for start, end in value_spans(value, self.text, self.original):
+                    kind = {'type', 'kind', 'event', 'action'} & set(words(column))
+                    spans = value_spans(value, self.text, self.original) or (value_spans(f'{value}s', self.text, self.original) if kind and isinstance(value, str) else [])
+                    for start, end in spans:
                         if GONE in self.text[start:end]:
                             continue
                         owner = (dimension.name, tuple(dimension.columns)) if dimension else (phrase(column).capitalize(), (place,))
@@ -234,7 +248,7 @@ class Reader:
         if first.unit == 'currency' and re.search(rf'\bhow many\s+(?:\w+\s+)?{GONE}', self.text):
             raise Unread(f'{first.name} is an amount of money, so it cannot be counted. Ask "how much", or say what to count, such as orders.')
         if first.unit in ('percent',):
-            self.grab(r'\bwhat (?:percentage|percent|share|proportion|fraction) of\b')
+            self.grab(r'\bwhat (?:percentage|percent|share|proportion|fraction|%) of\b')
 
     def combine(self):
         """Two metrics joined into one: "the difference between A and B", "A per B"."""
@@ -282,11 +296,19 @@ class Reader:
             if not found:
                 raise Unread('Say whether you want the groups above or below their average.')
             self.threshold = Threshold(on='change', operator='lt' if found[1] in ('lower', 'less', 'fewer', 'smaller') else 'gt', value=0)
+        if self.beside:
+            text = self.text
         self.compares = bool(self.compare_as or self.average or re.search(rf'\b(?:compared?|comparison|versus|vs|against|relative to|than|differ\w*|changed?|contributed?|{UP}|{DOWN})\b|\bup or down\b|\bgo(?:ne)? (?:up|down)\b|\bwent (?:up|down)\b', text))
 
     def numbers(self):
         """ "more than 10,000", "at least 3", "5 or more" with where they stand."""
         pattern = rf'\b(?:({OVER})|({UNDER}))\s+(?:a\s+|an\s+)?[$€£]?(\d[\d,]*(?:\.\d+)?|{"|".join(NUMBERS)})\s*(k|m|thousand|million)?\b(?!\s*(?:day|week|month|quarter|year)s?\b)(%?)|[$€£]?\b(\d[\d,]*)\s*(?:\+|or more\b)'
+        for m in list(re.finditer(rf'\b(?:exactly|only|just)\s+(\d[\d,]*|{"|".join(NUMBERS)})\b(?!\s*(?:day|week|month|quarter|year)s?\b)|\b(once)\b(?!\s+(?:a|per|we|they))', self.text)):
+            if m[2] and re.search(r'\bthan\s+$', self.text[:m.start()]):
+                continue
+            if not m[2]:
+                self.limits.append(('eq', NUMBERS[m[1]] if m[1] in NUMBERS else amount(m[1], None), m.start(), m.end()))
+                self.take(*m.span())
         for m in list(re.finditer(pattern, self.text)):
             word, text = m[1] or m[2] or 'at least', m[3] or m[6]
             if word == 'over' and re.fullmatch(r'20[0-4]\d', text):
@@ -306,6 +328,9 @@ class Reader:
         except PeriodError as exc:
             raise Unread(str(exc)) from exc
         for w in self.windows:
+            # "By month from January 2026" runs from there; "revenue from January 2026" is that month.
+            if w.bare is None and w.window.end and not w.ends and re.search(r'\bfrom\s+$', self.whole_text[:w.start]) and (self.previous and self.previous.grain or re.search(r'\b(?:by|per|each|every) (?:day|week|month|quarter)\b|\b(?:daily|weekly|monthly|quarterly|trend)\b', self.whole_text)):
+                w.window = periods.find(f'since {self.whole_text[w.start:w.end]}', self.today)[0].window
             self.take(w.start, w.end)
             for m in re.finditer(r'\b(?:in|during|over|for|on|within|of)(?:\s+the)?\s+$', self.text[:w.start]):
                 self.take(m.start(), w.start)
@@ -337,14 +362,25 @@ class Reader:
             item = {'start': start, 'end': end, 'owners': owners, 'negated': negated, 'linked': linked}
             self.filters.append(item)
             last = (start, end, negated)
+        self.kinds_of_row(segments)
         for item in self.filters:
             self.take(item['start'], item['end'])
         self.text = re.sub(NOT + rf'(?=[\s-]+(?:in |from |to |for |any |the |a |an |of |all |customers? |orders? )*{GONE})', lambda m: GONE * len(m[0]), self.text) if any(f['negated'] for f in self.filters) else self.text
         self.text = re.sub(r'\b(?:neither|nor|but)\b', lambda m: GONE * len(m[0]), self.text) if self.filters else self.text
 
+    def kinds_of_row(self, segments):
+        """ "How many support tickets": rows of a table of events, named by their type."""
+        if self.metrics or self.subject or not (m := re.search(r'\b(?:how many|number of|count of)\s+(?:(?:different|the|all|our|total)\s+)*$|^\W*count\s+$', self.text[:min((f['start'] for f in self.filters), default=0)])):
+            return
+        first = min(self.filters, key=lambda f: f['start'])
+        kinds = [(o, c) for o in first['owners'] for c in o[1] if {'type', 'kind', 'event', 'action'} & set(words(c.split('.')[1]))]
+        if len(kinds) == 1 == len(first['owners']) and not first['negated'] and not re.match(r'\s+(?:[a-z]+s)\b(?<!was)(?<!s was)', self.text[first['end']:]):
+            self.subject = kinds[0][1].split('.')[0]
+            self.take(m.start(), m.end())
+
     def find_splits(self):
         names = self.dimension_names()
-        counted = re.search(r'\bhow many\s+(?:(?:different|distinct|unique|of our|of the|our)\s+)?|\b(?:number|count) of\s+(?:(?:different|distinct|unique)\s+)?|^\W*count\s+(?:the\s+|all\s+)?|\b(?:percentage|percent|share|proportion|fraction) of\s+(?:our\s+|all\s+|the\s+)?', self.text)
+        counted = re.search(r'\bhow many\s+(?:(?:different|distinct|unique|of our|of the|our)\s+)?|\b(?:number|count) of\s+(?:(?:different|distinct|unique)\s+)?|^\W*count\s+(?:the\s+|all\s+)?|(?:\b(?:percentage|percent|share|proportion|fraction)|(?<!\d)%) of\s+(?:our\s+|all\s+|the\s+)?', self.text)
         mentions = self.phrases([(p, i) for i, (p, _) in enumerate(names)])
         self.entities = []
         for index, start, end in mentions:
@@ -374,7 +410,7 @@ class Reader:
             if table and counted and counted.end() == start:
                 self.subject = table
                 self.entities.append((table, start, end))
-                if re.match('per|share|prop|frac', counted[0]):
+                if re.match('per|share|prop|frac|%', counted[0].strip()):
                     self.show, self.share_at = 'share', end
                 self.take(counted.start(), end)
                 continue
@@ -390,8 +426,8 @@ class Reader:
                 self.taken.append((start, end, before[-12:]))
             elif table:
                 self.entities.append((table, start, end))
-        for table in self.catalog.tables:  # Tables that are not a split still name what is counted.
-            for _, start, end in self.phrases([(phrase(table), table)]):
+        for name, table in self.table_names():  # Tables that are not a split still name what is counted.
+            for _, start, end in self.phrases([(name, table)]):
                 if not any(s <= start < e for _, s, e in self.entities):
                     if self.subject is None and (m := re.search(r'(?:\bhow many|\b(?:number|count) of|^\W*count)\s+(?:(?:different|distinct|unique|the|all|our)\s+)*$', self.text[:start])):
                         self.subject = table
@@ -412,6 +448,9 @@ class Reader:
             self.grain = 'weekday'
         elif m := self.grab(r'\b(daily|weekly|monthly|quarterly|yearly|annual|annually)\b'):
             self.grain = GRAINS[m[1]]
+        elif m := re.search(rf'\b(?:{HIGH}|{LOW})[\s{GONE}]+(day|week|month|quarter|year)\b', self.text):
+            self.grain = m[1]
+            self.take(*m.span(1))
         elif m := self.grab(r'\b(?:by|per|each|every|which|what|a|for each|and)\s+(?:calendar )?(day|week|month|quarter|year)s?\b(?:\s+(?:by|over|after)\s+\1\b)?|\b(day|week|month|quarter|year) by \2\b'):
             self.grain = m[1] or m[2]
         elif self.grab(r'\bover time\b|\btrend(?:s|ing)?\b(?! of the)'):
@@ -424,7 +463,7 @@ class Reader:
     def find_operations(self):
         if self.grab(r'\bcumulative(?:ly)?\b|\brunning (?:total|sum)(?: of| for)?\b|\baccumulated\b'):
             self.show = 'running'
-        elif m := re.search(rf'(?:\bwhat\s+)?\b(share|percentage|percent|proportion|fraction)\b(?: of(?: the| our)?(?: total)?)?|\bas a (?:share|percentage|percent)(?: of (?:the )?(?:total|whole|all))?\b', self.text):
+        elif m := re.search(rf'(?:\bwhat\s+)?(?:\b(?:share|percentage|percent|proportion|fraction)\b|(?<![\d ])%|(?<!\d) %)(?: of(?: the| our)?(?: total)?)?|\bas a (?:share|percentage|percent)(?: of (?:the )?(?:total|whole|all))?\b', self.text):
             self.take(*m.span())
             self.show = 'share'
             self.share_at = m.end()
@@ -512,11 +551,15 @@ class Reader:
             self.metrics = [self.count_of(self.subject)]
             return
         columns = [(phrase(c), (t, c)) for t in self.catalog.tables for c in self.number_columns(t)]
+        for t in self.catalog.tables:  # "Payment amount" for the one amount in payments.
+            money = [c for c in self.number_columns(t) if {'amount', 'total', 'value', 'price'} & set(words(c))]
+            if len(money) == 1:
+                columns += [(f'{singular(words(t)[-1])} {w}', (t, money[0])) for w in ('value', 'amount', 'total', 'size') if key(f'{words(t)[-1]} {w}') not in {key(p) for p, _ in columns}]
         found = self.phrases(columns)
         kinds = {'average': r'\b(?:average|avg|mean|typical)\b', 'median': r'\bmedian\b', 'max': r'\b(?:largest|biggest|highest|maximum|max|greatest)\b(?:\s+single)?', 'min': r'\b(?:smallest|lowest|minimum|min)\b(?:\s+single)?', 'sum': r'\b(?:total|sum of|sum|overall)\b'}
         kind = next((k for k, p in kinds.items() if re.search(p, self.text if self.splits else self.whole_text)), None)
         if not found and (m := re.search(r'\b(?:do|did|have|are) we (?:spend|spent|spending)\b', self.text)):
-            spend = [(t, c) for _, (t, c) in columns if {'spend', 'spent', 'cost'} & set(key(c))]
+            spend = list({o for _, o in columns if {'spend', 'spent', 'cost'} & set(key(o[1]))})
             if len(spend) == 1:
                 found, kind = [(spend[0], m.start(), m.end())], 'sum'
         if not found and kind in ('max', 'min') and not self.splits:
@@ -528,7 +571,7 @@ class Reader:
         limit = next((l for l in self.limits), None)
         if len(found) == 1 and not (limit and self.entities):
             (table, column), start, end = found[0]
-            if sum(o[1] == column for _, o in columns) > 1 and not any(t == table for t, _, _ in self.entities):
+            if len({o for _, o in columns if o[1] == column}) > 1 and not any(t == table for t, _, _ in self.entities):
                 return
             if kind is None and not {'amount', 'total', 'revenue', 'quantity', 'price', 'spend', 'cost', 'click', 'sale'} & set(key(column)):
                 return
@@ -543,6 +586,11 @@ class Reader:
             self.metrics = [self.make(Metric(id=f'{kind}:{table}.{column}', name=title, kind=kind, table=table, column=column, date=self.date_of(table), description=f'{title} over the rows of {phrase(table)}.', unit='currency' if {'amount', 'total', 'price', 'revenue', 'spend', 'cost'} & set(key(column)) else 'number'))]
             return
         if self.previous and not self.reset:
+            facts = [e for e in self.entities if singular(self.whole_text[e[1]:e[2]].split()[-1]) != self.whole_text[e[1]:e[2]].split()[-1]]
+            if len(facts) == 1 and not (self.splits or self.limits) and re.search(r'\b(?:instead|show|what about|how about|switch to|now|use)\b', self.whole_text) and not re.search(NOT, self.whole_text):
+                self.metrics = [self.count_of(facts[0][0])]
+                if not self.catalog.tables[facts[0][0]].foreign_keys and self.previous.window:
+                    raise Unread(f'Say how to count {phrase(facts[0][0])}: a period can date when they were added, or when they did something.', 'unclear', [m.name for m in self.known.metrics.values() if m.kind == 'count_distinct' and route(self.catalog, m.table, facts[0][0])][:4])
             return
         if (m := re.search(r'\bwhen (?:was|is|did)\b', self.text)) and (n := re.search(r'\b(first|earliest|oldest|last|latest|newest|most recent)\b', self.text)) and len(self.entities) == 1:
             table = self.entities[0][0]
@@ -579,6 +627,163 @@ class Reader:
         elif self.rank and self.rank.descending and (self.splits or self.grain) and len(named) == 1 and self.rank_word in ('most', 'least', 'fewest'):
             self.subject = named[0]
             self.metrics = [self.count_of(named[0])]
+
+    def head(self):
+        """ "How many X ..." counts X, whatever is named after it.
+
+        Later names of rows are conditions ("patients who had a visit") or what those rows belong to
+        ("bills for visits in May"), so they stop being the measure.
+        """
+        self.asides = []
+        m = re.search(r'(?:\bhow many|\b(?:number|count) of|^\W*count)\s+(?:(?:different|distinct|unique|the|all|of|our|total|new)\s+)*', self.text)
+        if not m:
+            return
+        tables = [t for t in self.phrases(self.table_names()) if t[1] >= m.end()]
+        spans = [s for s in self.spans if s[1] >= m.end()]
+        nouns = sorted([(s, 0, e, o) for o, s, e in spans] + [(s, 1, e, o) for o, s, e in tables])
+        if not nouns or len(re.findall(r'\w+', self.text[m.end():nouns[0][0]])) > 2 or re.search(r'\b(?:did|do|was|were|by|per|and)\b', self.text[m.end():nouns[0][0]]):
+            return
+        start, plain, end, owner = nouns[0]
+        if not plain:
+            metric = self.known[owner]
+            if metric.kind != 'count' or metric.only:
+                return
+            table = metric.table
+        else:
+            table = owner
+        gone = []
+        for name, s, e in spans:
+            other = self.known[name]
+            if s < end or other.kind != 'count' or other.table == table or re.search(r'(?:\b(?:and|or|plus|by|per|each|every|vs|versus|than \d+|with|how many|number of)|[,&/])\s+(?:the |our |how many |number of |total )*$', self.text[:s]) and not re.search(r'\bwith\s+$', self.text[:s]):
+                continue
+            if route(self.catalog, other.table, table) or route(self.catalog, table, other.table):
+                self.asides.append((other.table, s, e, name if other.only else None))
+                gone.append((name, s, e))
+        if gone:
+            self.spans = [s for s in self.spans if tuple(s) not in gone]
+            self.metrics = list(dict.fromkeys(m for m, _, _ in self.spans))
+            if not self.metrics:
+                self.subject = table
+        if not plain:
+            self.subject = table
+
+    def side_by_side(self):
+        """Two measures are shown together only when the question joins them. "Revenue from new customers" does not."""
+        self.beside = False
+        for (_, _, end, *_), (name, start, _) in zip([(n, s, e) for n, s, e in self.spans], self.spans[1:]):
+            between = self.text[end:start]
+            if self.spans[0][0] == name or re.fullmatch(r'\s*(?:,|&|\+|and|or|plus|as well as|per|for each|for every|divided by|over|vs\.?|versus|against|compared (?:to|with)|to|,? and)?\s*(?:the |our |total |how many |number of |minus |less |also )*', between) or re.search(r'\b(?:difference|gap)\b', self.text):
+                if re.search(r'\b(?:vs|versus|against|compared)\b', between):
+                    self.beside = True
+                    self.take(end, start)
+                continue
+            other, first = self.known[name], self.known[self.spans[0][0]]
+            if re.search(r'\b(?:and|vs|versus|,)\b', between):
+                continue
+            if other.kind == 'count' and not other.only and first.table and other.table != first.table and route(self.catalog, first.table, other.table):
+                self.asides.append((other.table, start, self.spans[1][2], None))
+                self.spans = [s for s in self.spans if s[0] != name]
+                self.metrics = [n for n in self.metrics if n != name]
+                return
+            raise Unread(f'"{self.original[self.spans[0][1]:self.spans[1][2]]}" names two measures, {first.name.lower()} and {other.name.lower()}, and I cannot tell how one limits the other. Ask for one of them, or join them with "and".', 'unclear', [first.name, other.name])
+
+    def verb_measure(self):
+        """ "How much did we refund", "how much was billed": the money metric with that word in its name."""
+        m = re.search(r'\bhow much\s+(?:money |cash )?(?:(?:did|do|have|has|had) (?:we|they|customers|\w+) (\w+)|(?:was|were|is|has been|have been|got) (\w+))\b', self.text) or re.search(rf'\bdid we (\w+)()[\s{GONE}]*(?:the)?[\s{GONE}]*(?:money|cash)\b', self.text)
+        if not m:
+            return
+        stem = lambda w: re.sub(r'(?:ings?|ions?|ed|s)$', '', w)
+        wanted, plain = stem(m[1] or m[2]), {'amount', 'total', 'value', 'cash', 'money', 'gross'}
+        found = [x.id for x in self.known.metrics.values() if x.unit == 'currency' and any({stem(w) for w in key(p)} - plain == {wanted} for p in (x.name, *x.also_called))]
+        if len(found) == 1:
+            self.take(*m.span())
+            self.metrics = found
+            self.readings.append((m[1] or m[2], self.known[found[0]].name))
+
+    def of_each_row(self):
+        """ "Average refund amount" beside a defined total: the average over the rows it adds up."""
+        if len(self.metrics) != 1 or self.show == 'mean' or self.grain:
+            return
+        metric = self.component(self.metrics[0])
+        m = re.search(r'\b(average|avg|mean|median|largest|highest|biggest|smallest|lowest)\s+$', self.whole_text[:self.spans[0][1]]) if self.spans else None
+        if not m or metric.kind != 'sum' or self.splits and m[1] in ('largest', 'highest', 'biggest', 'smallest', 'lowest'):
+            return
+        noun = singular(words(metric.table)[-1])
+        if noun not in {w.removesuffix('ed') for p in (metric.name, *metric.also_called) for w in key(p)}:
+            raise Unread(f'{metric.name} is a total. Say what the average should be over, such as per month, or use a metric that is defined as an average.')
+        kind = {'average': 'average', 'avg': 'average', 'mean': 'average', 'median': 'median'}.get(m[1]) or ('min' if m[1] in ('smallest', 'lowest') else 'max')
+        self.take(m.start(), m.end())
+        self.rank = None
+        title = {'average': 'Average', 'median': 'Median', 'max': 'Highest', 'min': 'Lowest'}[kind]
+        made = metric.model_copy(update={'id': f'{kind}:{metric.id}', 'kind': kind, 'name': f'{title} {metric.name.lower()}', 'also_called': [], 'detail': None, 'description': f'{title} {phrase(metric.column)} of one row of {phrase(metric.table)}. ' + metric.description})
+        self.local[made.id] = made
+        self.metrics = [made.id]
+
+    def exact_number(self):
+        """ "an order total of 0", "visits of 30 minutes"."""
+        columns = [(phrase(c), (t, c)) for t in self.catalog.tables for c in self.number_columns(t)]
+        for (table, column), start, end in self.phrases(columns):
+            after = re.match(r'\s*(?:(?:is|was|were|are)\s+)?(?:of|=|equals?(?: to)?|exactly|is|was)\s+(?:exactly\s+)?[$€£]?(\d[\d,]*(?:\.\d+)?)(?![\w%]|\s*(?:\+|or more))', self.text[end:])
+            before = re.search(r'\b(?:had|has|have|with|of|lasted|lasting|exactly|took)\s+(?:exactly\s+)?(\d[\d,]*(?:\.\d+)?)\s+$', self.text[:start])
+            if found := after or before:
+                place = f'{table}.{column}'
+                self.filters.append({'ready': Filter(name=phrase(column).capitalize(), columns=[place], values=[amount(found[1], None)]), 'start': start, 'end': end})
+                self.take(start if after else before.start(), end + after.end() if after else end)
+                return
+
+    def attached_dates(self):
+        """ "Refunds on orders placed in 2025": the period dates the orders, not the refunds."""
+        parts = [self.component(p) for name in self.metrics for p in self.known_parts(name)]
+        dated = {date_place(p) for p in parts}
+        for w in self.windows:
+            if getattr(w, 'used', False):
+                continue
+            near = [e for e in self.mentioned if e[2] <= w.start]
+            if not near:
+                continue
+            table, start, end = max(near, key=lambda e: e[1])
+            m = re.fullmatch(rf'[\s{GONE}]*{DATED}[\s{GONE}]*', self.whole_text[end:w.start])
+            column = self.date_of(table)
+            place = f'{table}.{column}'
+            if not m or not column or place in dated or any(p.table == table for p in parts) or any(r.table == table for r in self.related) or not all(p.table and reach(self.catalog, p.table, [place]) for p in parts):
+                continue
+            if not m[1]:
+                if self.catalog.tables[table].foreign_keys:
+                    noun, own = phrase(table), phrase(parts[0].table)
+                    said = self.original[w.start:w.end]
+                    raise Unread(f'"{said}" could be the date of the {noun} or of the {own}. Say which.', 'unclear', [f"{self.original[:end]} dated {self.original[end:].strip().rstrip('?')}?"])
+                continue
+            window = self.settle(w, [place])
+            w.used = True
+            self.take(end, w.start)
+            self.filters.append({'ready': Filter(name=phrase(column).capitalize(), columns=[place], operator='between', values=[window.start, window.end]), 'start': start, 'end': end})
+            self.readings.append((f'{phrase(table)} {m[1]} {window.label}', f"the {phrase(column)} of those {phrase(table)}"))
+
+    def population_dates(self):
+        """ "How many patients did we see in April" is not how many were added in April."""
+        if self.subject is None or not self.metrics or self.component(self.metrics[0]).table != self.subject or self.catalog.tables[self.subject].foreign_keys:
+            return
+        if not [w for w in self.windows if not getattr(w, 'used', False)] or not (m := re.search(ACTIVITY, self.whole_text)):
+            return
+        window = self.windows[-1].window.label
+        options = [f"{x.name}{' in' if window[:1].isupper() or window[:1].isdigit() else ''} {window}" for x in self.known.metrics.values() if x.kind == 'count_distinct' and (path := route(self.catalog, x.table, self.subject)) and path[0][1][0][0] == x.column]
+        raise Unread(f'{phrase(self.subject).capitalize()} have a date of their own, for when they were added, which is not when they did something. Say which measure you want.', 'unclear', options[:4])
+
+    def newcomers(self):
+        """ "New patients per month" are those added in that month."""
+        metric = self.component(self.metrics[0])
+        if metric.kind == 'count' and not metric.only and not self.catalog.tables[metric.table].foreign_keys and metric.date and (self.windows or self.grain) and self.grab(r'\bnew\b'):
+            self.readings.append((f'new {phrase(metric.table)}', f'dated by {phrase(metric.date)}'))
+
+    def against(self, filters):
+        """ "How does Bupa compare with Aviva": two values of one kind, side by side."""
+        if self.splits or self.grain or not self.compares or not re.search(r'\bcompar|\bvs\b|\bversus\b|\bagainst\b', self.whole_text):
+            return False
+        two = [f for f in filters if f.operator == 'in' and len(f.values) == 2 and not f.part]
+        if len(two) != 1:
+            return False
+        self.splits = [(Split(name=two[0].name, columns=two[0].columns), 0, 0, True, False)]
+        return True
 
     def spenders(self):
         """ "customers who spent more than 10,000": the defined revenue, counted per customer."""
@@ -628,7 +833,7 @@ class Reader:
             if owner is None or (table, start) in done:
                 continue
             middle = self.text[owner[2]:start]
-            if not re.fullmatch(rf"(?:who|that|which|with|without|having|have|has|had|received|receive|placed|place|made|make|got|get|gotten|bought|ordered|contains?|containing|includes?|including|never|not|no|ever|any|a|an|one|their|its|first|been|and|or|but|also|did|do|does|were|was|issued|given|in|of|[\s,{GONE}])*", middle):
+            if not re.fullmatch(rf"(?:who|that|which|with|without|having|have|has|had|received|receive|placed|place|made|make|got|get|gotten|bought|ordered|contains?|containing|includes?|including|never|not|no|ever|any|a|an|the|our|one|their|its|first|been|and|or|but|also|did|do|does|were|was|issued|given|in|of|[\s,{GONE}])*", middle):
                 continue
             if self.subject != owner[0] and not re.search(r'\b(?:who|that|with|without|having|have|has|had|never|no|received|placed)\b', middle):
                 continue
@@ -644,7 +849,7 @@ class Reader:
             negated = bool(re.search(r"\b(?:never|no|not|without)\b", middle)) or bool(re.search(NOT + r'\s+(?:the\s+|any\s+|all\s+)?$', self.text[:owner[1]]) if owner[1] else False)
             if limit:
                 self.limits.remove(limit)
-            own = [f for f in self.filters if owner[2] <= f['start'] and f['end'] <= start and not f.get('used')]
+            own = [f for f in self.filters if not f.get('used') and 'owners' in f and (owner[2] <= f['start'] and f['end'] <= start or f['start'] >= end and re.fullmatch(rf'(?:\s|{GONE}|that|which|was|were|is|are|been|or|and|,)*', self.text[end:f['start']]))]
             inner = []
             for f in own:
                 fits = [o for o in f['owners'] if reach(self.catalog, table, o[1])]
@@ -659,7 +864,8 @@ class Reader:
             count = dict(operator=limit[0], count=int(limit[1])) if limit else {}
             noun = phrase(table)
             text = f"{phrase(owner[0])} {'without' if negated else 'with'} {'any ' if negated and not limit else ''}{noun}" + (f" ({periods_words(limit)})" if limit else '') + (f' in {window.label}' if window and window.label else '')
-            self.related.append(Related(entity=owner[0], table=table, negated=negated, filters=inner, window=window, label=text, **count))
+            meant = next((a[3] for a in self.asides if a[0] == table and a[1] <= start < a[2]), None)
+            self.related.append(Related(entity=owner[0], table=table, metric=meant, negated=negated, filters=inner, window=window, label=text, **count))
             spot = re.search(NOT + r'\s+(?:the\s+|any\s+|all\s+)?$', self.text[:owner[1]]) if owner[1] else None
             self.take(spot.start() if spot else owner[1], end)
             done.append((table, start))
@@ -811,8 +1017,9 @@ class Reader:
         for f in merged:
             for part in parts:
                 for rule in part.only:
-                    if f.operator == 'in' and f'{rule.table}.{rule.column}' in f.columns and not set(f.values) & set(rule.values):
-                        raise Unread(f"{part.name} counts only rows where {phrase(rule.column)} is {' or '.join(map(str, rule.values))}, so it is never {' or '.join(map(str, f.values))}. Ask for another measure, such as the total {phrase(part.column or part.table)}.")
+                    kept = set(f.values) & set(rule.values) if rule.keep == 'only' else set(f.values) - set(rule.values)
+                    if f.operator == 'in' and f'{rule.table}.{rule.column}' in f.columns and not kept:
+                        raise Unread(f"{part.name} counts only rows where {phrase(rule.column)} is {'' if rule.keep == 'only' else 'not '}{' or '.join(map(str, rule.values))}, so it is never {' or '.join(map(str, f.values))}. Ask for another measure, such as the total {phrase(part.column or part.table)}.")
         return merged
 
     def reaches(self, metric, columns):
@@ -835,6 +1042,8 @@ class Reader:
         self.gross = None
         self.find_metrics()
         self.gross_and_net()
+        self.head()
+        self.side_by_side()
         defined = bool(self.metrics) or bool(self.phrases([(p, s.name) for s in self.known.segments for p in (s.name, *s.also_called)]))
         self.refuse()
         self.metric_words()
@@ -844,21 +1053,36 @@ class Reader:
         self.find_periods()
         self.find_filters()
         self.find_splits()
+        for table, start, end, _ in self.asides:
+            if not any(s < end and start < e for _, s, e in self.entities):
+                self.entities.append((table, start, end))
+        self.entities.sort(key=lambda e: e[1])
+        self.mentioned = list(self.entities)
+        self.exact_number()
         self.find_grain()
         self.find_operations()
         self.find_rank()
         self.spenders()
+        if not self.metrics:
+            self.verb_measure()
+        self.of_each_row()
         self.narrowed()
         words_say = bool(self.previous) and bool(re.search(FOLLOWS, self.whole_text))
-        if not self.metrics:
+        only = self.component(self.metrics[0]) if len(self.metrics) == 1 else None
+        if only and only.kind == 'count' and not only.only and self.subject is None and not self.catalog.tables[only.table].foreign_keys:
+            self.subject = only.table
+        if not self.metrics or only and self.subject == only.table and only.kind == 'count' and not only.only:
             self.bought()
         if not self.metrics:
             self.plain_measure()
         self.defined = defined or bool(self.metrics) and self.metrics[0] in self.known.metrics
         bare = bool(self.previous) and self.metrics and not (self.windows or self.filters or self.splits or self.grain or self.related or self.subject) and len(re.findall(r'\w+', self.whole_text)) <= 6 and not re.match(r'\W*(?:what|how|show|which)\b', self.whole_text)
         self.follows = bool(self.previous) and (not self.metrics or words_say or bare)
+        if self.metrics and not self.follows and re.match(r'\W*(?:please )?list\b', self.whole_text) and not (self.splits or self.grain) and self.component(self.metrics[0]).kind == 'count' and not self.component(self.metrics[0]).only:
+            self.defined = False
+            return None  # "List visits from yesterday" asks for the rows.
         if not self.metrics and not self.follows:
-            if self.defined:
+            if self.defined or self.known.metrics and not self.entities and (self.rank or self.grain or self.compares) and (self.splits or self.windows or self.grain):
                 raise self.no_measure()
             return None
         self.find_related()
@@ -898,6 +1122,8 @@ class Reader:
         if self.filters or self.windows or self.follows:
             self.grab(r'\bonly\b')
         rest = self.left()
+        if re.search(r'(?<!\d)%', self.text):
+            rest = rest or ['%']
         if self.follows and re.search(r'\bnot\b|\bno\b', self.text):
             rest = rest or ['not']
         if rest:
@@ -929,6 +1155,8 @@ class Reader:
             if reach(self.catalog, table, [place]):
                 self.filters.append({'ready': Filter(name=phrase(named[0][1]).capitalize(), columns=[place], operator=operator, values=[value]), 'start': start, 'end': end})
                 return
+        if operator == 'eq':
+            raise Unread(f'Say what should be exactly {value}, such as "customers with exactly {value} orders".')
         if self.splits or self.grain or self.show == 'groups' or self.follows and self.previous.splits:
             self.threshold = Threshold(operator=operator, value=value)
             return
@@ -937,7 +1165,7 @@ class Reader:
     def compare_windows(self, metrics, base=None):
         """(window, compare, compare_as) from the periods found and the words around them."""
         places = [date_place(self.component(p)) for name in metrics for p in self.known_parts(name)]
-        found = [w for w in self.windows if not getattr(w, 'used', False)]
+        found = self.joined([w for w in self.windows if not getattr(w, 'used', False)], places)
         if any(w.bare for w in found) and any(not w.bare for w in found):
             year = next((int(w.window.start[:4]) for w in found if not w.bare and w.window.start), None)
             for i, w in enumerate(found):
@@ -967,6 +1195,13 @@ class Reader:
                 return base.window, *self.before(base.window, found[0])
             return base.window, settled[0], 'fixed'
         window = settled[0] if settled else base.window if base else None
+        if base is None and len(found) == 1 and self.compares and not self.compare_as and not self.average and re.search(r'\b(?:versus|vs\.?|against|compared? (?:to|with)|relative to|than|from)\s*(?:the\s+)?$', self.whole_text[:found[0].start]):
+            said, name = self.original[found[0].start:found[0].end], self.component(metrics[0]).name
+            now = {'last': 'this'}.get(said.split()[0].lower())
+            options = [f"{name} {now} {' '.join(said.split()[1:])} vs {said}"] if now and len(said.split()) == 2 else []
+            if window and window.start and window.end:
+                options.append(f"{name}{'' if said.split()[0].lower() in ('last', 'this', 'yesterday', 'today') else ' in'} {said} vs {periods.previous(window).label}")
+            raise Unread(f'Say which period to compare with {said}. If the current one is not over yet, the two will not have the same number of days.', 'unclear', options)
         try:
             if self.average:
                 count, unit = self.average
@@ -990,6 +1225,23 @@ class Reader:
         except PeriodError as exc:
             raise Unread(str(exc)) from exc
         return window, None, None
+
+    def joined(self, found, places):
+        """ "January and February 2026" is one period when nothing asks to compare the two."""
+        if self.compares or len(found) < 2 or not any(w.bare for w in found) or not all(re.fullmatch(r'[\s,]*(?:and|&|plus|to|through)?\s*', self.whole_text[a.end:b.start]) for a, b in zip(found, found[1:])):
+            return found
+        year = next((int(w.window.start[:4]) for w in reversed(found) if not w.bare and w.window.start), None)
+        windows = [periods.find(self.whole_text[w.start:w.end], self.today, year)[0].window if w.bare and year else self.settle(w, places) for w in found]
+        if any(a.end != b.start or not a.start for a, b in zip(windows, windows[1:])):
+            raise Unread('Those periods are not next to each other. Ask for one at a time, or say which two to compare.')
+        first, last = windows[0], windows[-1]
+        whole = periods.days(date.fromisoformat(first.start), date.fromisoformat(last.end) if last.end else None, self.original[found[0].start:found[-1].end])
+        if all(w.unit == first.unit for w in windows):
+            whole.unit, whole.size = first.unit, sum(w.size for w in windows)
+        self.readings.append((whole.label, 'both together, as one period'))
+        kept = found[0]
+        kept.window, kept.bare, kept.end = whole, None, found[-1].end
+        return [kept]
 
     def before(self, now, found):
         """ "the previous quarter" beside another period means the quarter before that one."""
@@ -1042,6 +1294,9 @@ class Reader:
         if not self.rank:
             return None
         rank = self.rank
+        if rank.limit is None and re.search(r'\b(?:sort|order|rank)(?:ed)?\b.*\b(?:first|to|by)\b|\b(?:sort|order|rank) (?:it|them|that|this|these)\b', self.whole_text) and (splits or self.grain):
+            self.grab(r'\bfirst\b')
+            return rank  # Another order, with every row kept.
         if not splits and not self.grain:
             raise Unread(f'Say what to rank, such as "which region" or "top 5 products".')
         if rank.limit is None:
@@ -1055,6 +1310,9 @@ class Reader:
         self.counted_groups()
         self.per_person()
         self.signups()
+        self.attached_dates()
+        self.population_dates()
+        self.newcomers()
         self.place_limits(self.metrics)
         metrics = self.metrics
         if self.show == 'share':
@@ -1064,6 +1322,8 @@ class Reader:
         window, compare, compare_as = self.compare_windows(metrics)
         window, compare, again = self.settle_change(metrics, window, compare, self.mentions_change() and not self.average)
         compare_as = again or compare_as
+        if not compare and self.show != 'growth':
+            self.against(self.choose_filters(metrics))
         if self.compares and not compare and self.show != 'growth' and re.search(r'\bcompar|\bvs\b|\bversus\b', self.whole_text) and not self.splits:
             raise Unread('Say which two things to compare, such as two periods, or a measure by region.')
         filters = self.choose_filters(metrics)
@@ -1136,9 +1396,9 @@ class Reader:
             window, compare, again = self.settle_change(metrics, window, compare, True)
             compare_as = again or compare_as
         plan.metrics, plan.local = list(metrics), self.locals(metrics)
-        if window != old.window and not compare and old.compare and old.compare_as in ('previous', 'year') and window is not None and window.start and window.end:
+        if window != old.window and not compare and old.compare and not self.metrics and old.compare_as in ('previous', 'year') and window is not None and window.start and window.end:
             compare, compare_as = periods.previous(window) if old.compare_as == 'previous' else periods.year_before(window), old.compare_as
-        elif not compare and window == old.window:
+        elif not compare and window == old.window and not (self.metrics and self.windows):
             compare, compare_as = old.compare, old.compare_as
         plan.window, plan.compare, plan.compare_as = window, compare, compare_as
         plan.compare_average = None
@@ -1146,6 +1406,8 @@ class Reader:
         adding = bool(re.search(r'\b(?:also|too|as well|add|include|including|plus)\b', text))
         for split in self.dropped:
             plan.filters = [f for f in plan.filters if f.name != split.name]
+            if split.name in {s.name for s in plan.splits}:
+                plan.rank = plan.threshold = None  # "Back to all regions".
         for f in filters:
             mine = [o for o in plan.filters if o.name == f.name]
             keep = [o for o in plan.filters if o.name != f.name]
@@ -1183,7 +1445,8 @@ class Reader:
         if self.rank:
             self.grain = plan.grain
             limit = self.rank.limit
-            plan.rank = self.shape_rank(plan.splits).model_copy(update={'limit': limit or (1 if not re.search(r'\bones\b', text) else 10)})
+            shaped = self.shape_rank(plan.splits)
+            plan.rank = shaped if shaped is self.rank else shaped.model_copy(update={'limit': limit or (1 if not re.search(r'\bones\b', text) else 10)})
             plan.threshold = None
         if self.threshold:
             plan.threshold = self.threshold
@@ -1204,7 +1467,7 @@ class Reader:
 
 def periods_words(limit):
     operator, value = limit[0], limit[1]
-    return f"{ {'gt': 'more than', 'gte': 'at least', 'lt': 'less than', 'lte': 'at most'}[operator]} {value:,}"
+    return f"{ {'gt': 'more than', 'gte': 'at least', 'lt': 'less than', 'lte': 'at most', 'eq': 'exactly'}[operator]} {value:,}"
 
 
 def from_composition(plan, catalog, known):

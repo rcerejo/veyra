@@ -37,6 +37,8 @@ def period(window, after_with=False):
     label = window.label
     if not label:
         return dates(window)
+    if len(label) == 10 and label == window.start:
+        return f'on {label}'
     if label.startswith('last ') and label[5:6].isdigit():
         label = f'the {label}'
     plain = after_with or ' to ' in label or label.split()[0] in ('last', 'this', 'since', 'before', 'after', 'through', 'today', 'yesterday', 'year', 'month', 'quarter')
@@ -44,7 +46,7 @@ def period(window, after_with=False):
 
 
 def said(filter_):
-    listed = ' or '.join(name(v) for v in filter_.values)
+    listed = ' or '.join(number(int(v) if isinstance(v, float) and v == int(v) else v) if isinstance(v, (int, float)) else name(v) for v in filter_.values)
     if filter_.operator in SIGN:
         return f'{filter_.name.lower()} {SIGN[filter_.operator]} {listed}'
     if filter_.operator == 'between':
@@ -132,6 +134,8 @@ def tell(plan, known, rows, today):
         lead = f'{metric.name} by {by}{where} compared with {period(plan.compare, True)}{narrowed}.'
         if plan.rank:
             row = rows[0]
+            if plan.rank.by == 'value':
+                return f'{lead} {"Highest" if plan.rank.descending else "Lowest"}: {called(row)} with {number(row[main], unit)}, from {number(row[main + "_before"], unit)}.'
             return f"{lead} First: {called(row)}, {moved(row['change'], row['change_percent'], unit)}, to {number(row[main], unit)}."
         parts = []
         if up['change'] > 0:
