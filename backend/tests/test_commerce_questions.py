@@ -30,6 +30,12 @@ ONCE_WRONG = [
     ('How many customers are neither in the East nor the West?', "SELECT COUNT(*) FROM customers WHERE region NOT IN ('East','West')"),
     ('How many orders before March 2025?', "SELECT COUNT(*) FROM orders WHERE order_date<'2025-03-01'"),
     ('How many refunds after June 10, 2026', "SELECT COUNT(*) FROM refunds WHERE refund_date>='2026-06-11'"),
+    # Found while building the reading preview.
+    ('Which region had the most cancelled orders in 2026?', f"SELECT region,COUNT(*) FROM {ORDERS} WHERE status='cancelled' AND order_date LIKE '2026%' GROUP BY 1 ORDER BY 2 DESC LIMIT 1"),
+    ('How many customers bought both Software and Hardware?', f"SELECT COUNT(*) FROM (SELECT 1 FROM {LINES} WHERE o.{DONE} AND category IN ('Software','Hardware') GROUP BY customer_id HAVING COUNT(DISTINCT category)=2)"),
+    ('Share of orders that were cancelled in 2026', "SELECT 100.0*SUM(status='cancelled')/COUNT(*) FROM orders WHERE order_date LIKE '2026%'"),
+    ('How many orders were placed by customers who signed up in 2025?', f"SELECT COUNT(*) FROM {ORDERS} WHERE signup_date LIKE '2025%'"),
+    ('How many orders were placed by customers in the West?', f"SELECT COUNT(*) FROM {ORDERS} WHERE region='West'"),
 ]
 ANSWERS = [
     ('What is the highest order total?', "SELECT MAX(order_total) FROM orders"),

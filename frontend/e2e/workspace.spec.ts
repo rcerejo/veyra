@@ -99,6 +99,41 @@ test('a defined metric is used, shown and followed up', async ({ page }) => {
   await expect(page.getByLabel('Follow-up question')).toHaveCount(0)
 })
 
+test('a doubtful reading is checked before the figure is shown', async ({ page }) => {
+  page.on('dialog', dialog => void dialog.accept())
+  await page.goto('/#settings')
+  await page.getByLabel('Data files').setInputFiles([csv('customers.csv', customers), csv('orders.csv', orders)])
+  await expect(page.getByText('Linked orders.customer_id to customers.')).toBeVisible()
+  await page.getByRole('button', { name: 'Connect', exact: true }).first().click()
+  await expect(page.getByText('Connected to uploads/')).toBeVisible()
+
+  await page.goto('/#ask-veyra')
+  await ask(page, 'total by country')
+  await expect(page.getByText('Read as: Total for each country, all dates.')).toBeVisible()
+  await expect(page.getByRole('cell', { name: '30.5' })).toBeVisible()
+
+  const doubtful = 'how many countries do we sell in'
+  const box = page.getByRole('textbox', { name: 'Question', exact: true })
+  await box.fill(doubtful)
+  await page.getByRole('button', { name: 'Ask', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Check how this was read' })).toBeVisible()
+  await expect(page.getByText('Number of different countries, all dates.')).toBeVisible()
+  await expect(page.getByText('Nothing in this answer stands for "sell".')).toBeVisible()
+  await expect(page.getByText('How this was worked out')).toHaveCount(0)
+  await expect(page.getByLabel('Follow-up question')).toHaveCount(0)
+  const { violations } = await new AxeBuilder({ page }).analyze()
+  expect(violations.map(item => `${item.id} ${item.nodes[0].target} ${item.nodes[0].any[0]?.message}`)).toEqual([])
+  await page.getByRole('button', { name: 'Reword it' }).click()
+  await expect(box).toBeFocused()
+  await page.getByRole('button', { name: 'That is right, show the answer' }).click()
+  await expect(page.getByRole('region', { name: 'Answer' })).toBeFocused()
+  await expect(page.getByText('How this was worked out')).toBeVisible()
+
+  // The same question does not ask twice.
+  await ask(page, doubtful)
+  await expect(page.getByRole('heading', { name: 'Check how this was read' })).toHaveCount(0)
+})
+
 test('an unclear question asks, and points to the right page', async ({ page }) => {
   await page.goto('/#ask-veyra')
   await page.getByRole('textbox', { name: 'Question', exact: true }).fill('What is our retention?')

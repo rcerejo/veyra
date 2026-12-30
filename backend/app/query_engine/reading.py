@@ -503,6 +503,10 @@ class Reader:
             if table and trigger and re.search(rf'\b(?:{HIGH}|{LOW})\s+$', before) and (self.splits or re.search(r'\b(?:which|what) (?:day|week|month|quarter|year)\b', before)):
                 self.entities.append((table, start, end))  # "Which product has the most orders" ranks products.
                 continue
+            if table and plural and (done := re.search(r'\b(?:placed|made|bought|ordered|submitted|created|raised|opened|booked|generated)\s+by\s+(?:the |our )?$', before)):
+                self.take(*done.span())
+                self.entities.append((table, start, end))  # "Orders placed by customers who ..." says whose, not one row each.
+                continue
             if trigger or joined or plural and not table:
                 asked = re.search(r'\b(?:in|within|for|per|of)?\s*(?:each|every)\s+$', before)
                 self.splits.append((split, start, end, plural, bool(asked)))
@@ -670,7 +674,7 @@ class Reader:
             kind = kind or 'sum'
             self.take(start, end)
             noun = phrase(column)
-            title = {'sum': f'Total {noun}', 'average': f'Average {noun}', 'median': f'Median {noun}', 'max': f'Highest {noun}', 'min': f'Lowest {noun}'}[kind]
+            title = {'sum': 'Total' if noun == 'total' else f'Total {noun}', 'average': f'Average {noun}', 'median': f'Median {noun}', 'max': f'Highest {noun}', 'min': f'Lowest {noun}'}[kind]
             self.metrics = [self.make(Metric(id=f'{kind}:{table}.{column}', name=title, kind=kind, table=table, column=column, date=self.date_of(table), description=f'{title} over the rows of {phrase(table)}.', unit='currency' if {'amount', 'total', 'price', 'revenue', 'spend', 'cost'} & set(key(column)) else 'number'))]
             return
         if self.previous and not self.reset:
@@ -1044,8 +1048,13 @@ class Reader:
                     raise Unread(f'Say this without a period, or ask for {phrase(self.subject)} by {phrase(stamp.split(".")[0])} instead.')
             for f in far:
                 f['used'] = True
-            named = ', '.join(str(v) for f in far for v in next(iter(f['owners'].values())))
-            self.related.append(Related(entity=self.subject, table=fits[0], metric=counts.id if counts else None, filters=[self.filter_of(f, p) for f, p in zip(far, places)], window=window, label=f"{phrase(self.subject)} linked to {phrase(fits[0])} with {named}" + (f' in {window.label}' if window and window.label else '')))
+            # "Both Software and Hardware": no one row is both, so each needs a row of its own.
+            alone = len({p[1] for p in places}) < len(places)
+            for group in ([[pair] for pair in zip(far, places)] if alone else [list(zip(far, places))]):
+                named = ', '.join(str(v) for f, _ in group for v in next(iter(f['owners'].values())))
+                self.related.append(Related(entity=self.subject, table=fits[0], metric=counts.id if counts else None, filters=[self.filter_of(f, p) for f, p in group], window=window, label=f"{phrase(self.subject)} linked to {phrase(fits[0])} with {named}" + (f' in {window.label}' if window and window.label else '')))
+            if alone:
+                self.grab(r'\bboth\b')
             if m or held:
                 self.readings.append(((m or held)[0], f'counted as in {counts.name.lower()}' if counts else f'rows of {phrase(fits[0])}' if kinds else f'any row of {phrase(fits[0])}, whatever the order status'))
                 self.take(*(m or held).span())
@@ -1276,6 +1285,9 @@ class Reader:
         for table, start, end in self.entities:
             if re.search(r'(?:\b(?:and|or|plus|by|per|vs|versus|not)|[,&/])\s+(?:the |our |number of |total )*$', self.text[:start]) and not any(r.entity == table for r in self.related):
                 continue  # "by revenue and orders" asks for a second measure.
+            joined = re.match(r'\s*(?:and|plus|&|versus|vs)\s+(?:the |our |total |average |number of )*', self.text[end:])
+            if joined and any(s <= end + joined.end() < e for _, s, e in self.spans) and not any(r.entity == table for r in self.related):
+                continue  # So does "total orders and total revenue".
             if all(table == p.table or route(self.catalog, p.table, table) is not None for p in parts) or any(r.entity == table for r in self.related):
                 self.take(start, end)
         counted = self.component(metrics[0])
@@ -1725,7 +1737,7 @@ def from_composition(plan, catalog, known):
             return None
         rank = Rank(descending=plan.ranking[0].descending, limit=plan.limit if plan.limit <= 1000 else None)
     noun = phrase(column or table)
-    title = {'count': noun.capitalize(), 'count_distinct': f'Different {noun}', 'sum': f'Total {noun}', 'average': f'Average {noun}', 'max': f'Highest {noun}', 'min': f'Lowest {noun}'}[kind]
+    title = {'count': noun.capitalize(), 'count_distinct': f'Different {noun}', 'sum': 'Total' if noun == 'total' else f'Total {noun}', 'average': f'Average {noun}', 'max': f'Highest {noun}', 'min': f'Lowest {noun}'}[kind]
     metric = Metric(id=f'{kind}:{table}' + (f'.{column}' if column else ''), name=title, kind=kind, table=table, column=column, date=date_column, description=f'{title}, over the rows of {phrase(table)}.')
     same = known.same_as(metric)
     try:

@@ -261,6 +261,12 @@ def rate(records, key, keep=lambda r: True):
     return {'passed': sum(map(bool, used)), 'of': len(used), 'percent': round(100 * sum(map(bool, used)) / len(used), 1) if used else None, 'ci95': wilson(sum(map(bool, used)), len(used))}
 
 
+def held(records, right):
+    """Answers shown only after the reader confirms how the question was read. Good for a wrong one, a nuisance for a right one."""
+    used = [r for r in records if r['verdict']['answered'] and bool(r['verdict']['correct']) == right]
+    return {'held': sum(bool(r['doubts']) for r in used), 'of': len(used)}
+
+
 def summarize(everything):
     # Repeats check stability and steady the latency. They are not new evidence of accuracy.
     records = [r for r in everything if r['run'] == 1]
@@ -282,6 +288,7 @@ def summarize(everything):
         'answer_or_ask_choice': rate(records, 'behavior'), 'withheld_when_it_should': rate(records, 'behavior', unsure), 'asked_about_the_right_thing': rate(records, 'asked_usefully'),
         'faithful_text': rate(records, 'faithful'), 'text_states_result': rate(records, 'states_result'), 'unsupported_claims': rate(records, 'unsupported_claim'),
         'by_category': {c: rate(records, 'correct', lambda r, c=c: r['category'] == c) for c in dict.fromkeys(r['category'] for r in records)},
+        'held_for_checking': {'wrong_answers': held(records, False), 'right_answers': held(records, True)},
         'failures': dict(sorted(failures.items(), key=lambda f: -f[1])),
         'latency_ms': {'p50': round(statistics.median(times), 1), 'p95': round(times[max(0, math.ceil(.95 * len(times)) - 1)], 1)},
         'cost_per_query': 0.0, 'tokens_per_query': 0}
@@ -310,6 +317,7 @@ def run(client, cases, number):
             'plan': plan.get('analysis') or plan.get('composition'), 'sql': body.get('sql'), 'validation': 'passed' if 'sql' in body else 'withheld' if reply.status_code == 200 else 'rejected',
             'status': reply.status_code, 'columns': body.get('columns'), 'rows': (body.get('rows') or [])[:25], 'row_count': len(body.get('rows') or []),
             'answer_text': body.get('answer'), 'explanation': body.get('explanation') or body.get('message') or str(body.get('detail'))[:300], 'suggestions': body.get('suggestions', []),
+            'reading': (body.get('reading') or {}).get('text'), 'doubts': (body.get('reading') or {}).get('doubts', []),
             'latency_ms': spent, 'tokens': None, 'verdict': score(case, reply.status_code, body)})
     return records
 
@@ -328,6 +336,7 @@ def main():
     parser.add_argument('--model-url', help='An Ollama address; off unless given')
     parser.add_argument('--show', action='store_true', help='Print each failure (never for the test split)')
     parser.add_argument('--require', type=float, help='Fail below this end-to-end percentage')
+    parser.add_argument('--most-held', type=float, help='Fail when more than this percentage of right answers are held back for checking')
     args = parser.parse_args()
     splits = SPLITS if args.split == 'all' else (args.split,)
     manifest = json.loads((HERE / 'ground_truth/manifest.json').read_text())
@@ -359,12 +368,17 @@ def main():
         got = summary['by_split'][s]
         print(f"{s}: {got['end_to_end']['passed']}/{got['end_to_end']['of']} right ({got['end_to_end']['percent']}%, 95% CI {got['end_to_end']['ci95']}); semantic {got['semantic']['percent']}%, context {got['context']['percent']}%, withheld when it should {got['withheld_when_it_should']['percent']}%, unsupported claims {got['unsupported_claims']['percent']}%, p95 {got['latency_ms']['p95']} ms")
         print('  ' + ', '.join(f"{c} {v['passed']}/{v['of']}" for c, v in got['by_category'].items()))
+        wrong, right = got['held_for_checking'].values()
+        print(f"  held for checking first: {wrong['held']} of {wrong['of']} wrong answers, {right['held']} of {right['of']} right ones")
     if args.show:
         for r in records:
             if not r['verdict']['correct'] and r['run'] == 1 and r['split'] != 'test':
                 print(f"{r['id']} [{r['verdict']['failure']}] {r['question']}\n    {(r['sql'] or r['explanation'])[:260]}\n    {str(r['rows'][:3])[:200] if r['sql'] else ''}")
     if args.require and summary['overall']['end_to_end']['percent'] < args.require:
         raise SystemExit(f'Below {args.require}%')
+    right = summary['overall']['held_for_checking']['right_answers']
+    if args.most_held is not None and right['held'] * 100 > args.most_held * right['of']:
+        raise SystemExit(f'{right["held"]} of {right["of"]} right answers were held back, more than {args.most_held}%')
 
 
 if __name__ == '__main__':
